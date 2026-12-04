@@ -302,6 +302,7 @@ function FileView({ job }) {
 // (2026-10-30); a computer before 0.18.34 says here how long the last turn took
 function Outcome({ sid, out, state, now, second, fix, by, ro }) {
   const [resume, setResume] = useState(out.resume);
+  useEffect(() => setResume(out.resume), [out.resume]);  // the computer's word wins: it moves or drops the continue too
   const [got, setGot] = useState(false);
   const mine = state === "you" || state === "fail";
   const gotIt = async () => { if (await putAway(sid, () => setGot(false))) setGot(true); };       // taken back for a few seconds (ui/undo.js)

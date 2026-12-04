@@ -68,6 +68,8 @@ CHECKS = {
     "comfy-down": ({"STAND_LOCAL": "on", "STAND_LOCAL_MANY": "1", "STAND_LOCAL_SRV": "1", "STAND_LANG": "ru", "STAND_COMFY": "down"}, "out", ["down"]),          # … no gateway: no tab
     "comfy-run": ({"STAND_LOCAL": "on", "STAND_LOCAL_MANY": "1", "STAND_LOCAL_SRV": "1", "STAND_LANG": "ru", "STAND_COMFY": "run"}, "out", ["run"]),             # … a download picked up after a restart
     "gotit": ({"STAND_REPORT": "1", "STAND_LANG": "ru"}, "out", []),   # every finished task waits for "Got it" (2026-10-30)
+    "limit": ({"STAND_LIMIT": "held", "STAND_LANG": "ru"}, "out", ["held"]),   # 2026-12-04: "continue after the reset"
+    "limit-free": ({"STAND_LIMIT": "free", "STAND_LANG": "ru"}, "out", ["free"]),   # … the limit free already: at once
     "states": ({"STAND_TAGS": "1", "STAND_ASK2": "1", "STAND_LANG": "ru"}, "out", []),   # a task's state in colour (Q110–Q112)
     "worktime": ({"STAND_VENDORS": "1", "STAND_HOMES": "1", "STAND_REPORT": "1", "STAND_LANG": "ru"}, "out", []),   # one clock per task (Q117)
     "ctx": ({"STAND_VENDORS": "1", "STAND_HOMES": "1", "STAND_REPORT": "1", "STAND_CTX": "1", "STAND_LANG": "ru"}, "out", []),   # the context's line (Q151)

@@ -75,7 +75,10 @@ session that waits for you ran on it; =down — on, but the server doesn't answe
 context made from their bases and one without a copy, whose "Make a copy with 32K" the stand-in server makes. STAND_HELPERS=1 (Q128): the dark theme's turn has started two helpers and a command in the
 background — their PostToolUse and the helpers' own records; SESS7 — its screen (tools/helpers_check.py). STAND_REPORT=1: the weekly report hasn't
 been put away — a plain report waits in "Your move" for "Got it" like any other (tools/gotit_check.py); without it (and
-without STAND_ASK2) the owner has put it away. VS Code's settings and the tab switch are made up on every stand: the app
+without STAND_ASK2) the owner has put it away. STAND_LIMIT=held|free (2026-12-04): the weekly report, on Fable, was stopped by
+the usage limit and waits with its "continue" button — the 5-hour window used up, its reset 2 h 10 min away; or reset
+already and not begun anew (0 %, no reset time), a reading taken since; "continue" said to it goes nowhere: the stand
+counts it in api_stand_continued (tools/limit_check.py). VS Code's settings and the tab switch are made up on every stand: the app
 never reads this computer's. Claude Code's model menus (Q173) are the lists two versions named on 2026-11-10: the app's
 version — Fable 5.2 for "fable", the tab's 2.1.301 — Fable 5.1, Fable 5.2 a row of its own; STAND_CCM=none — none known
 yet, the four names without versions (tools/models_check.py)."""
@@ -1046,11 +1049,15 @@ async def main():
     runner = web.AppRunner(relay.app())
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", PORT).start()
+    limit = os.environ.get("STAND_LIMIT")             # held: the 5-hour window used up; free: reset, not begun anew
+
     async def fake_usage(force=False):
-        r = W.usage_reply(session=38, week=71, fable=44, share=22)
+        r = W.usage_reply(session={"held": 100, "free": 0}.get(limit, 38), week=71, fable=44, share=22)
         for lim in r["rate_limits"]["limits"]:                 # resets in the future, as in real life
             ahead = 2 * 3600 + 600 if lim["kind"] == "session" else 1 * 86400 + 20 * 3600
             lim["resets_at"] = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() + ahead))
+            if lim["kind"] == "session" and limit == "free":
+                lim["resets_at"] = None                         # a window that has reset names no time (2026-12-04)
         return PW.simplify_usage(r)
     p.usage = fake_usage
     upd = os.environ.get("STAND_UPD")      # stage U: Settings → Pult and Home's line in one state (tools/update_check.py)
@@ -1636,11 +1643,28 @@ async def main():
         if os.environ.get("STAND_VENDORS") == "1":     # the weekly report was Fable's: its row on the board says so (Q109)
             fl["message"]["model"] = "claude-fable-5-1"
         (d.parent / PKEY2 / (SID5 + ".jsonl")).write_text(line("user", D["s5_title"], ago=900) + "\n" + json.dumps(fl) + "\n")
-    r = p.attn.finished(SID5, PKEY2, 300, D["s5_line"], D["s5_line"], waits=True, now=time.time() - 600)
+    if limit:                                          # stopped by the usage limit, on Fable; its call — the button
+        fl = json.loads(aline(D["s5_line"] + ".", "s5", 900, ago=1200))
+        fl["message"]["model"] = "claude-fable-5-2"     # the session's model: a limit of Fable's own would hold it
+        (d.parent / PKEY2 / (SID5 + ".jsonl")).write_text(line("user", D["s5_title"], ago=1500) + "\n" + json.dumps(fl) + "\n")
+        continued = []
+
+        async def stand_send(sid, text, fork=False, files=None):     # "continue" goes nowhere here
+            continued.append(sid)
+            return {"ok": True, "how": "session"}
+
+        async def stand_continued():
+            return {"n": len(continued)}
+        p.api_send, p.api_stand_continued = stand_send, stand_continued
+        r = p.attn.finished(SID5, PKEY2, 300, "You've hit your 5-hour limit", p.fail_text("rate_limit"), waits=True,
+                            fail="rate_limit", now=time.time() - 600)
+    else:
+        r = p.attn.finished(SID5, PKEY2, 300, D["s5_line"], D["s5_line"], waits=True, now=time.time() - 600)
     # STAND_ASK2=1: it waits for you as well — two in "your move", ten and twenty-five minutes (tools/ask_check.py);
     # STAND_REPORT=1: it waits as the model's "only a report" (tools/gotit_check.py); else the owner has put it away
-    p.attn.briefed(SID5, r["ts"], {"line": D["s5_line"], "you": os.environ.get("STAND_ASK2") == "1", "need": ""}, True)
-    if os.environ.get("STAND_ASK2") != "1" and os.environ.get("STAND_REPORT") != "1":
+    if not limit:                                      # a turn the limit broke off gets no model's line (outcome)
+        p.attn.briefed(SID5, r["ts"], {"line": D["s5_line"], "you": os.environ.get("STAND_ASK2") == "1", "need": ""}, True)
+    if os.environ.get("STAND_ASK2") != "1" and os.environ.get("STAND_REPORT") != "1" and not limit:
         p.attn.seen(SID5)                              # "Got it"
     if os.environ.get("STAND_ASK2") == "1":            # the permission waits fifteen minutes: between the two sessions
         for q_ in p.req_by_rid.values():

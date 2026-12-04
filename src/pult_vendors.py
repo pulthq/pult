@@ -252,6 +252,10 @@ def session_env(p, key, model=None):
         env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = str(int(ctx))
     if p.get("local"):
         env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(local_out(ctx))
+        # the five tools and no more: with tool search on (its default), Claude Code from 2.1.318 keeps deferred tool
+        # loading alive with a sixth tool of its own, DeferredToolPlaceholder, sent with defer_loading — the stand-in
+        # API saw it on 2.1.332, the SDK's own in 0.2.189; off, the request has the five (2026-11-28)
+        env.setdefault("ENABLE_TOOL_SEARCH", "false")
         # this computer's own address never through a proxy (Pult's own goes to another country)
         near = [os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or "", "127.0.0.1,localhost,::1"]
         env["NO_PROXY"] = env["no_proxy"] = ",".join(x for x in near if x)

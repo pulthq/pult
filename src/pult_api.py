@@ -189,6 +189,12 @@ class Api:
             return max(1, ctx[0] - ctx[1])
         return ctx_usable(ctx[0], ctx[1])
 
+    def reset_into(self, r):
+        """A card the usage limit stopped: the time its "continue" button names, for this session's model (D.reset_shown)
+        — the board's one reset for all was the 5-hour window's, past by then or not the limit that held it."""
+        if r.get("fail") == "rate_limit":
+            r["reset"] = self.reset_shown((r.get("llm") or {}).get("model"), r.get("ts"))
+
     def work_into(self, r):
         """A row's clock, again after row_stats: the turns from before Pult counted them are in it now."""
         r["work"] = self.work_total(r["sid"])
@@ -237,6 +243,7 @@ class Api:
         for r in mine:                               # which model did the work and how long: its card says it too (Q108);
             r["ctx"], r["llm"] = await self.row_stats(r["sid"])      # how full its context is (Q151)
             self.work_into(r)
+            self.reset_into(r)
         projects = A.sort_projects(projects)
         pins, hides = self.store.pins(), self.store.hides()
         projects.sort(key=lambda p: -pins.get(p["pkey"], 0))      # the pinned first, the newest pin on top; the rest keep their order (stage Zh)
@@ -801,6 +808,7 @@ class Api:
         for r in mine + pending:                     # the cards that wait for the owner name the model too (Q108) and
             r["ctx"], r["llm"] = await self.row_stats(r["sid"])      # show how full its context is (Q151)
             r["work"] = self.work_total(r["sid"])
+            self.reset_into(r)
         shown = {r["sid"] for r in mine + live + today} | {r["sid"] for r in pending}
         earlier, further = [], False
         if path and os.path.isdir(path):
@@ -1238,8 +1246,7 @@ class Api:
         outcome = None
         if rec and lv.turn is None:
             outcome = {k: rec.get(k) for k in ("line", "need", "replies", "fail", "ts", "dur", "turn_files")}
-            outcome.update(state=A.state(pending, False, lv.bg, rec), resume=self.attn.resume.get(sid),
-                           reset=self.limit_reset() if rec.get("fail") == "rate_limit" else None)
+            outcome.update(state=A.state(pending, False, lv.bg, rec), resume=self.attn.resume.get(sid), reset=None)
         # opening it puts nothing away: the outcome stays "your move" until the owner presses "Got it" or answers —
         # a report too (the owner, 2026-10-30: "I want to send every session I start to the checked ones myself";
         # before, a look put a report away, and so did the model's "only a report" — and a task went by unnoticed)
@@ -1255,6 +1262,8 @@ class Api:
                 page = dict(page, tail=True)
         stats = None if codex else await asyncio.to_thread(self.stats.get, path)
         await self.work_ready(sid, path)
+        if outcome and rec.get("fail") == "rate_limit":
+            outcome["reset"] = self.reset_shown((stats or {}).get("model"), rec.get("ts"))
         if outcome:
             outcome["work"] = self.work_total(sid)       # the task's clock, stopped: all its work so far
             # what the task changed, counted from git: the line "Changes: N files +a −b" under the outcome (block 5)
@@ -3035,8 +3044,10 @@ class Api:
             log("second opinion %s: the topic not told — %r" % (sid[:8], e))
 
     async def api_resume_at(self, sid, at=None):
-        """"Continue when the usage limit resets": at that time (a minute after it) Pult says CONTINUE in the session,
-        the way the owner's own message would go; at=None cancels. at=0 — the 5-hour window's reset, as last read."""
+        """"Continue when the usage limit resets": Pult says CONTINUE in the session, the way the owner's own message
+        would go — at once when the limit is free already, else at its reset (a minute after it), where it reads the
+        limits again (resume_due); at=None cancels. Pult reads the limits itself (until_free), whatever time the app or
+        the call knew: one that names no time — it looks again in RESUME_CHECK. → {"at"}, or {"now": True} — sent."""
         if not self.D.SID_RE.fullmatch(sid or ""):
             raise ValueError(self.t("err.bad_sid"))
         if at is None:
@@ -3047,23 +3058,39 @@ class Api:
         why = self.vendor_stop(sid)
         if why:                                  # read only (another model's task, 7.2), its key gone: not later either
             raise ValueError(why)
-        at = float(at or 0) or self.limit_reset()
-        if not at:
+        r = self.attn.rec.get(sid)
+        until = await self.until_free(sid, since=(r or {}).get("ts") or 0.0)
+        if until == 0.0:
+            # free already (the owner, 2026-12-04: "the limit has reset — why can't it check that itself?" — it said
+            # "don't know when the limit resets" then: a window that has reset and not begun anew names no time).
+            # The call in Telegram folds with these words once it went — not with the English "continue" (mark_seen)
+            page = r.get("page") if r else None
+            if page:
+                r["page"] = None
             try:
-                await self.usage(force=True)
-            except Exception as e:
-                log("usage for the reset time:", repr(e))
-            at = self.limit_reset()
-        if not at:
-            raise ValueError(self.t("err.no_reset"))
-        at = max(at, time.time()) + 60
+                res = await self.api_send(sid, self.D.CONTINUE)
+                if res.get("need") == "fork":
+                    raise ValueError(self.t("note.reply_open"))
+            except Exception:
+                if page:
+                    r["page"] = page
+                    self.attn.save()
+                raise
+            if page:
+                r["page"] = page
+                self.fold_page(sid, r, R.esc(self.t("note.resume_now")))
+            self.attn.resume.pop(sid, None)
+            self.attn.save()
+            log("continue %s now: the limit is free — %s" % (sid[:8], res.get("how")))
+            return {"ok": True, "at": None, "now": True}
+        at = until + 60 if until else time.time() + self.D.RESUME_CHECK
         self.attn.resume[sid] = at
         self.attn.save()
-        r = self.attn.rec.get(sid)
         if r and r.get("page"):                    # from the call's button or from the app — decided either way
-            self.fold_page(sid, r, R.esc(self.t("note.resume", hm=time.strftime("%H:%M", time.localtime(at)))))
+            self.fold_page(sid, r, R.esc(self.t("note.resume", hm=self.when_hm(at))))
         self.changed(sid)
-        log("continue %s at %s" % (sid[:8], time.strftime("%H:%M", time.localtime(at))))
+        log("continue %s at %s%s" % (sid[:8], time.strftime("%H:%M", time.localtime(at)),
+                                     "" if until else " — no reset time read, looks again then"))
         return {"ok": True, "at": at}
 
     async def api_stop(self, sid):

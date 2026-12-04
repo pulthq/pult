@@ -95,6 +95,7 @@ POWER_CRIT = 10          # %: and one with sound whatever the mode; each once a 
 PAGE_RETRY = 20          # s: a call Telegram didn't take is made again after this long, then twice as long each time
 PAGE_RETRY_MAX = 300     # s: ... up to this long between the tries (and no longer than PAGE_OLD in all)
 CONTINUE = "Continue where you stopped: the usage limit has reset."   # said for the owner when the limit resets
+RESUME_CHECK = 600       # s: a used-up limit that names no reset time — "continue after the reset" reads the limits this often
 USAGE_TTL = 60           # s to keep the usage answer: the app window is opened and refreshed often
 LOAD_TTL = 4             # s to keep the snapshot of processes (~50 ms of ps): the app asks on every change
 USAGE_EVERY = 15 * 60    # usage check for warnings, if there was work on the Mac
@@ -104,7 +105,7 @@ UPLOAD_MAX = 6 * 1024 * 1024    # bytes of one picture sent from the app (the ap
 UPLOADS_MAX = 3                 # pictures per message
 ALBUM_WAIT = 2.0                # s after an album's last file: Telegram sends its files as separate messages
 STT_DROP = 300                  # s: a replaced speech client closes this much later — a recording on its way finishes first
-VERSION = "0.18.71"
+VERSION = "0.18.72"
 LOG_FILE = Path(os.environ.get("PULT_LOG") or pult_os.LOG_DIR / "pult.log").expanduser()
 SETTINGS = Path("~/.claude/settings.json").expanduser()
 TAB_CONF = Path("~/.config/pult/tab.json").expanduser()          # tab wrapper: folders and verified versions
@@ -1582,6 +1583,12 @@ class Pult(Api, Parts):
             lv = self.live.get(sid)
             if lv and (lv.turn or lv.pending):
                 continue                                   # it has moved on
+            if r.get("fail") == "rate_limit" and sid in self.attn.resume:
+                # the owner has asked to go on after the reset; background agents ending one by one wake the session
+                # into the limit again — a call each time (2026-12-03: four in 20 minutes, for five agents)
+                r["paged"] = True
+                self.attn.save()
+                continue
             await self.page(sid, r)
 
     async def remind(self, req):
@@ -1701,8 +1708,8 @@ class Pult(Api, Parts):
         for i in range(0, len(replies), 2):
             rows.append([{"text": x, "callback_data": "r:%s:%d" % (sid, i + k)} for k, x in enumerate(replies[i:i + 2])])
         if r.get("fail") == "rate_limit":
-            at = self.limit_reset()
-            rows.append([{"text": self.t("btn.resume", hm=time.strftime("%H:%M", time.localtime(at))) if at
+            at = self.reset_shown(await self.session_model(sid), r.get("ts"))
+            rows.append([{"text": self.t("btn.resume", hm=self.when_hm(at)) if at
                           else self.t("btn.resume_after"), "callback_data": "z:" + sid}])
         m = await self.send(r["pkey"], text, buttons=self.with_app(rows or None, sid), notify=True, prio=2, sid=sid,
                             kind="page")
@@ -1751,9 +1758,29 @@ class Pult(Api, Parts):
         return self.t("note.reply_sent")
 
     async def resume_due(self):
+        """"Continue after the reset" whose time has come: the limits read anew first — a limit that still holds the
+        session (another one, the reset late, Fable's share of the week) moves the continue to its own reset, one that
+        names no time — RESUME_CHECK on; free — CONTINUE goes. No reading at all: it goes as it was set."""
         now = time.time()
-        for sid, at in list(self.attn.resume.items()):
-            if at > now:
+        due = [sid for sid, at in self.attn.resume.items() if at <= now]
+        if not due:
+            return
+        try:
+            u = await self.usage(force=True)
+        except Exception as e:
+            log("usage before continuing:", repr(e))
+            u = None
+        for sid in due:
+            until = PW.limit_until(u, await self.session_model(sid)) if u else 0.0
+            at = self.attn.resume.get(sid)
+            if at is None or at > now:
+                continue                                    # cancelled, or set anew, while the limits were read
+            if until != 0.0:
+                at = until + 60 if until else time.time() + RESUME_CHECK
+                self.attn.resume[sid] = at
+                self.attn.save()
+                self.changed(sid)
+                log("continue %s: the limit still holds — at %s" % (sid[:8], time.strftime("%H:%M", time.localtime(at))))
                 continue
             self.attn.resume.pop(sid, None)
             self.attn.save()
@@ -2328,8 +2355,8 @@ class Pult(Api, Parts):
             note = self.t("note.jump") if res["ok"] else res["note"]
         elif data.startswith("z:"):
             try:
-                at = (await self.api_resume_at(data[2:], 0))["at"]
-                note = self.t("note.resume", hm=time.strftime("%H:%M", time.localtime(at)))
+                res = await self.api_resume_at(data[2:], 0)
+                note = self.t("note.resume_now") if res.get("now") else self.t("note.resume", hm=self.when_hm(res["at"]))
             except ValueError as e:
                 note = str(e)
         elif data in ("u:stop", "u:keep"):          # background tasks alone hold the install (Parts.bg_hold_tick)
@@ -3528,6 +3555,45 @@ class Pult(Api, Parts):
             if lim.get("kind") in ("session", "five_hour") and lim.get("resets_at"):
                 return lim["resets_at"]
         return None
+
+    async def session_model(self, sid):
+        """The model a session's last request went to, as its transcript says (claude-fable-5-2), or None."""
+        try:
+            path, _ = self.transcript_of(sid)
+        except ValueError:
+            return None
+        if PW.is_codex(path):
+            return None
+        return (await asyncio.to_thread(self.stats.get, path) or {}).get("model")
+
+    def when_hm(self, at):
+        """A time on a "continue" button: "02:50"; more than a day away (a weekly limit) — "Thu 19:00"."""
+        lt = time.localtime(at)
+        hm = time.strftime("%H:%M", lt)
+        return "%s %s" % (self.t("weekdays").split()[lt.tm_wday], hm) if at - time.time() > 86400 else hm
+
+    def reset_shown(self, model, since):
+        """What a "continue" button says for a session the usage limit stopped at `since`, from the last reading (no
+        new request): a time ahead — "continue at …", the minute a continue set now would go (a minute after the reset:
+        the button said 07:18, the continue set by it 07:19); 0 — the limit is free by a reading taken since: "continue";
+        None — "continue after the reset" (a tap reads the limits anew)."""
+        at = PW.limit_until(self._usage, model, since=since or 0.0)
+        return at + 60 if at else at
+
+    async def until_free(self, sid, since=0.0):
+        """When the session the usage limit stopped at `since` may go on (PW.limit_until): 0.0 — now, a time, None —
+        no reading tells. The last reading does if it is fresh (USAGE_TTL) and taken since; else a new one (~1.5 s, no
+        model request); if that fails — the last one, only for a reset still ahead."""
+        model = await self.session_model(sid)
+        u = self._usage
+        if u and u["ts"] > since and time.time() - u["ts"] < USAGE_TTL:
+            return PW.limit_until(u, model, since=since)
+        try:
+            u = await self.usage(force=True)
+        except Exception as e:
+            log("usage for the reset time:", repr(e))
+            return PW.limit_until(self._usage, model, since=time.time()) or None
+        return PW.limit_until(u, model, since=since)
 
     # ----- the load on the computer: the processor and memory Claude's sessions take -----
 

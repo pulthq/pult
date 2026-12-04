@@ -698,7 +698,7 @@ def simplify_usage(r):
         name = (T(LIMIT_NAMES[kind]) if kind in LIMIT_NAMES else kind or T("lim.other")) + (" · " + model if model else "")
         out.append({"kind": lim.get("kind"), "name": name, "percent": lim.get("percent") or 0,
                     "resets_at": _iso(lim.get("resets_at")), "severity": lim.get("severity"),
-                    "active": bool(lim.get("is_active"))})
+                    "active": bool(lim.get("is_active")), "model": model})
     if not out:                       # old response format: only the 5-hour window and the week
         for key, name in (("five_hour", T("lim.session")), ("seven_day", T("lim.week"))):
             w = rl.get(key)
@@ -720,6 +720,38 @@ def simplify_usage(r):
             "extra": {"enabled": bool(extra.get("is_enabled")), "used": extra.get("used_credits"),
                       "limit": extra.get("monthly_limit"), "currency": extra.get("currency")},
             "week_by": [{"name": x.get("display_name"), "percent": x.get("percent")} for x in rows if x.get("percent")]}
+
+
+def _words(s):
+    return set(re.findall(r"[a-z]+|\d+", str(s or "").lower()))
+
+
+def limit_until(u, model=None, now=None, since=0.0):
+    """When a session may go on by the subscription's limits, from a reading of simplify_usage: 0.0 — now: no limit
+    that holds it is used up; a time — when the last limit that holds it resets; None — the reading can't tell. A limit
+    holds when it is used up (percent ≥ 100 — "above 100 once over", as Claude Code describes the reply) and its reset
+    is still ahead; one of a single model (Fable's share of the week) holds only that model's sessions ("Fable" in
+    claude-fable-5-2), every session when the model isn't known. A window that has reset and not begun anew reads 0 %
+    with no reset time (2026-12-04) — free. "Now" counts only from a reading taken after `since` (when the limit stopped
+    the session): an older one may be from before the limit was hit."""
+    if not u:
+        return None
+    now = now or time.time()
+    held = []
+    for lim in u.get("limits") or []:
+        if (lim.get("percent") or 0) < 100:
+            continue
+        who = _words(lim.get("model"))
+        if who and model and not who <= _words(model):
+            continue
+        at = lim.get("resets_at")
+        if not at:
+            return None                       # used up, and nothing says till when
+        if at > now:
+            held.append(at)
+    if held:
+        return max(held)
+    return 0.0 if (u.get("ts") or 0) > since else None
 
 
 # ---------- session model, thinking, tokens; how long Claude worked ----------

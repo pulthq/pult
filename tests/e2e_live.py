@@ -459,12 +459,22 @@ async def main():
     mark, t8 = len(calls), time.monotonic()
     r8 = await p.api_create("Дача у моря", how="describe", about="Учёт дел по даче: посадки и полив. Пока только записи.",
                             parent=str(TMP))
+    asked8 = []
     while not (p.attn.rec.get(r8["sid"]) or {}).get("ts"):
         for b in buttons("p:", mark):
             mark = len(calls)
             await p.on_callback({"id": "c8", "from": {"id": OWNER}, "data": "p:%s:y" % b.split(":")[1]})
+        # the paragraph every session gets asks for a decision as a card (Q189): with CLAUDE.md written, haiku now and
+        # then asks how to go on (2026-12-04: "Как вести записи…", the turn waited 3 min) — the first option, as a tap
+        for req in [r for r in p.req_by_rid.values() if r.sid == r8["sid"] and r.kind == "ask" and not r.fut.done()]:
+            qs = req.inp.get("questions") or []
+            asked8.append([q.get("question", "")[:60] for q in qs])
+            await p.api_answer(req.rid, answers={str(i): [((q.get("options") or [{}])[0]).get("label") or "OK"]
+                                                 for i, q in enumerate(qs)})
         assert time.monotonic() - t8 < 180, "не дождался: итог нового проекта"
         await asyncio.sleep(0.3)
+    if asked8:
+        log("новый проект: Claude спросил карточкой —", asked8)
     md = Path(os.path.realpath(TMP), "dacha_u_morya", "CLAUDE.md")
     topic8 = [d.get("name") for m, d in calls if m == "createForumTopic"][-1]
     log("новый проект: git", r8["git"], "· CLAUDE.md", md.exists() and md.stat().st_size, "· тема", topic8,
