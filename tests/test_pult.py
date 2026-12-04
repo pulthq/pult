@@ -7120,7 +7120,15 @@ class DaemonTest(unittest.IsolatedAsyncioTestCase):
         await self.p.on_callback({"id": "c2", "from": {"id": OWNER}, "data": "p:%s:y" % rid})
         await hook.wait()
         reset = time.time() + 3600
-        self.p._usage = {"limits": [{"kind": "session", "percent": 100, "resets_at": reset}], "ts": time.time()}
+        reading = [{"kind": "session", "percent": 100, "resets_at": reset}]       # what get_usage says now
+
+        async def fake_usage(force=False):                    # Claude Code itself is never asked here
+            if isinstance(reading[0], Exception):
+                raise reading[0]
+            self.p._usage = {"limits": list(reading), "ts": time.time()}
+            return self.p._usage
+        self.p.usage = fake_usage
+        self.p._usage = {"limits": list(reading), "ts": time.time()}
         await run_hook(ev("UserPromptSubmit", prompt="Дальше"))
         await run_hook(ev("StopFailure", error="rate_limit", last_assistant_message="Limit reached"))
         await until(lambda: (self.p.attn.rec.get(SID) or {}).get("fail") == "rate_limit")
@@ -7128,6 +7136,8 @@ class DaemonTest(unittest.IsolatedAsyncioTestCase):
         page = self.fake.of("sendMessage")[-1]
         self.assertTrue(page["text"].startswith("⚠️ <b>Дальше</b>\nупёрся в лимит подписки"), page["text"])
         self.assertIn('"z:%s"' % SID, page["reply_markup"])
+        self.assertIn("Продолжить в " + time.strftime("%H:%M", time.localtime(reset + 60)), page["reply_markup"])
+        call = self.p.attn.rec[SID]["page"]
         await self.p.on_callback({"id": "c3", "from": {"id": OWNER}, "data": "z:" + SID})
         self.assertAlmostEqual(self.p.attn.resume[SID], reset + 60, delta=1)
         hm = time.strftime("%H:%M", time.localtime(self.p.attn.resume[SID]))
@@ -7135,15 +7145,69 @@ class DaemonTest(unittest.IsolatedAsyncioTestCase):
                                 for t in self.texts("editMessageText")))
         self.assertIsNone(self.p.attn.rec[SID]["page"])          # decided: "continue" later won't redo the call
         self.assertEqual((await self.p.api_overview())["usage_pct"], 100)
+        # the limit stops the session again before the reset — a background agent ending wakes it, or the owner's own
+        # "go on": the continue they asked for stays (2026-11-15, 2026-11-29: it was gone without a word), and
+        # Telegram doesn't call about each of them (2026-12-03: four calls in 20 minutes)
+        first, calls = self.p.attn.rec[SID]["ts"], len(self.fake.of("sendMessage"))
+        await run_hook(ev("UserPromptSubmit", prompt="продолжай"))
+        await run_hook(ev("StopFailure", error="rate_limit", last_assistant_message="Limit reached"))
+        await until(lambda: self.p.attn.rec[SID]["ts"] != first and self.p.attn.rec[SID].get("fail") == "rate_limit")
+        self.assertAlmostEqual(self.p.attn.resume[SID], reset + 60, delta=1)
+        await self.p.page_due()
+        self.assertEqual(len(self.fake.of("sendMessage")), calls)
+        self.assertEqual((await self.p.api_session(SID))["outcome"]["resume"], self.p.attn.resume[SID])
         sent = []
 
         async def fake_send(sid, text, fork=False, files=None):
             sent.append((sid, text))
+            self.p.mark_seen(sid, text)                         # as api_send ends: a call still open folds with the words
             return {"ok": True, "how": "resume"}
-        self.p.attn.resume[SID] = time.time() - 1
         with mock.patch.object(self.p, "api_send", fake_send):
+            # its time comes and the limit still holds (the reset late, another limit): it moves to that reset
+            later = time.time() + 1800
+            reading[0] = {"kind": "session", "percent": 100, "resets_at": later}
+            self.p.attn.resume[SID] = time.time() - 1
             await self.p.resume_due()
-        self.assertEqual(sent, [(SID, pultd.CONTINUE)])
+            self.assertEqual(sent, [])
+            self.assertAlmostEqual(self.p.attn.resume[SID], later + 60, delta=1)
+            # used up and naming no reset: Pult looks again in RESUME_CHECK
+            reading[0] = {"kind": "session", "percent": 100, "resets_at": None}
+            self.p.attn.resume[SID] = time.time() - 1
+            await self.p.resume_due()
+            self.assertAlmostEqual(self.p.attn.resume[SID], time.time() + pultd.RESUME_CHECK, delta=2)
+            # free by then: "continue" goes
+            reading[0] = {"kind": "session", "percent": 0, "resets_at": None}
+            self.p.attn.resume[SID] = time.time() - 1
+            await self.p.resume_due()
+            self.assertEqual(sent, [(SID, pultd.CONTINUE)])
+            self.assertEqual(self.p.attn.resume, {})
+            # no reading at all (get_usage is experimental): it goes as it was set
+            reading[0] = RuntimeError("get_usage changed")
+            self.p.attn.resume[SID] = time.time() - 1
+            await self.p.resume_due()
+            self.assertEqual(sent, [(SID, pultd.CONTINUE)] * 2)
+            self.assertEqual(self.p.attn.resume, {})
+            # the 2026-12-04 case: the window has reset and not begun anew — 0 %, no reset time. The tap went "don't
+            # know when the limit resets"; now it reads the limits and goes on at once
+            reading[0] = {"kind": "session", "percent": 0, "resets_at": None}
+            self.p.attn.rec[SID]["page"] = call                 # its call in Telegram still has the button
+            res = await self.p.api_resume_at(SID, 0)
+            self.assertEqual((res["now"], res["at"]), (True, None))
+            self.assertEqual(sent[-1], (SID, pultd.CONTINUE))
+            self.assertEqual(self.p.attn.resume, {})
+            await until(lambda: any(t.endswith("\n→ Лимит свободен — продолжаю") for t in self.texts("editMessageText")))
+            self.assertIsNone(self.p.attn.rec[SID]["page"])
+            self.assertFalse(any("Continue where" in t for t in self.texts("editMessageText")))
+            # used up with no reset named, or no reading: not "don't know" either — it looks again in RESUME_CHECK
+            reading[0] = RuntimeError("get_usage changed")
+            self.p._usage = None
+            res = await self.p.api_resume_at(SID, 0)
+            self.assertAlmostEqual(res["at"], time.time() + pultd.RESUME_CHECK, delta=2)
+            await self.p.api_resume_at(SID, None)
+        self.assertEqual(self.p.attn.resume, {})
+        # a turn that ends well makes a continue still set moot
+        self.p.attn.resume[SID] = time.time() + 600
+        self.p.attn.finished(SID, PKEY, 5, "Готово.", "Готово.", waits=True)
         self.assertEqual(self.p.attn.resume, {})
         # the topic's pinned card shows who waits
         self.store.set_topic(PKEY, "/Users/x/proj", "proj", 77)
@@ -9556,6 +9620,9 @@ class VendorsTest(unittest.TestCase):
                          {"ANTHROPIC_DEFAULT_OPUS_MODEL": "gemma4-32k", "ANTHROPIC_DEFAULT_HAIKU_MODEL": "gemma4-32k",
                           "CLAUDE_CODE_SUBAGENT_MODEL": "gemma4-32k", "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "32768",
                           "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "8192", "ANTHROPIC_API_KEY": V.LOCAL_KEY})
+        # tool search off — or Claude Code 2.1.318+ adds a sixth tool, DeferredToolPlaceholder; a cloud vendor keeps it
+        self.assertEqual(e["ENABLE_TOOL_SEARCH"], "false")
+        self.assertNotIn("ENABLE_TOOL_SEARCH", V.session_env(V.profiles()["deepseek"], "k" * 20))
         with self.assertRaises(ValueError):                  # a model whose context Pult doesn't know never runs
             V.session_env(p, V.LOCAL_KEY, "noctx")
         # what Ollama 0.40.14 answered on 2026-11-04 and 2026-11-08 (cut down): tags with sizes and parameters, show

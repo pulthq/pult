@@ -4,6 +4,23 @@ Versions 0.x come before the first public release. Newest first.
 
 ## Unreleased
 
+## 0.18.72 — 2026-12-04
+
+- **"Continue after the reset" checks the limit itself.** Tapped once the limit had reset, the button said "don't know
+  when the limit resets": a window that has reset and not begun anew reads 0 % with no reset time, and Pult looked
+  only for that time. Now a tap reads the limits: free — the task goes on at once ("The limit is free — continuing");
+  still used up — it is set for the reset of the limit that holds this task (a model's own share of the week holds only
+  that model's tasks). The button names the minute it will go on — a minute after that reset, with the day when it is
+  days away — or says "Continue" when the limit is free. When the time comes, Pult reads the limits again and moves the continue to a later reset if one still
+  holds. A continue set before the reset is no longer dropped when the task hits the limit again — a background agent
+  ending wakes it, or a "go on" typed by hand — and Telegram doesn't call about each of those. The app's card follows the
+  computer: it no longer said "Will continue at …" for a continue the computer had dropped.
+- **Tasks on other models run on a newer Claude Code.** The Agent SDK goes from 0.2.167 to 0.2.189, and with it the Claude Code it
+  carries — the one tasks on DeepSeek, GLM, Kimi and one's own model run on — from 2.1.300 to 2.1.332. Claude's own tasks from the app
+  already ran on the newest Claude Code the computer had checked. A task on one's own model keeps its five tools: from 2.1.318 Claude
+  Code adds a sixth, a placeholder that keeps deferred tool loading on, so Pult turns tool search off for these tasks
+  (`ENABLE_TOOL_SEARCH=false`).
+
 ## 0.18.71 — 2026-11-28
 
 - **A part that is behind says how it catches up.** In "Pult and its parts", the App and Relay rows of a folder that

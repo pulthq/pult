@@ -357,7 +357,7 @@ class Driven:
             # check of a session from the app here, from Pult's own copy — not the SDK's own, which only a release of Pult
             # moves. Other vendors' and one's own model stay on the SDK's: their isolation and their five tools are
             # probed on it, and 2.1.318 gives one's own model a sixth tool of its own (DeferredToolPlaceholder, e2e_live
-            # 2026-11-07)
+            # 2026-11-07) — off since SDK 0.2.189 with tool search (pult_vendors.session_env)
             kw["cli_path"] = str(cli)
         if vid:
             # another vendor's model (stage M, step 2): its profile in the environment, the owner's key in both of

@@ -104,13 +104,24 @@ function QuickReply({ sid, stt, onSent }) {
     ${text.trim() ? html`<button class="btn send" aria-label=${t("send")} disabled=${busy} onClick=${send}>${ic("up", 18)}</button>` : ""}</div>`;
 }
 
-// "continue when the usage limit resets": Pult says "continue" in the session itself at that time
+// "continue when the usage limit resets": Pult says "continue" in the session itself at that time — or at once when
+// the limit is free already: the computer reads the limits on the tap (2026-12-04: it said "don't know when" with the
+// limit long reset). reset — what the button names: a time ahead; 0 or a time gone by — free, as far as is known;
+// none — "after the reset". A weekly limit's reset, days away, names its day
+const resetWhen = (ts) => (ts - Date.now() / 1000 > 86400 ? t("weekdays").split(" ")[toDate(ts).getDay()] + " " : "") + hhmm(toDate(ts));
 function ResumeAt({ sid, resume, reset, onSet }) {
+  const [going, setGoing] = useState(false);
   const set = async (at) => {
-    try { const r = await api("resume_at", { sid, at }); haptic("success"); onSet && onSet(r.at); } catch (e) { alertBox(e.message); }
+    try {
+      const r = await api("resume_at", { sid, at });
+      haptic("success");
+      if (r.now) setGoing(true); else onSet && onSet(r.at);
+    } catch (e) { alertBox(e.message); }
   };
-  if (resume) return html`<div class="qr wait"><span>${t("resume.set", { hm: hhmm(toDate(resume)) })}</span><button class="link" onClick=${(e) => { e.stopPropagation(); set(null); }}>${t("resume.cancel")}</button></div>`;
-  return html`<div class="qr"><button onClick=${(e) => { e.stopPropagation(); set(reset || 0); }}>${reset ? t("resume.at", { hm: hhmm(toDate(reset)) }) : t("resume.after")}</button></div>`;
+  if (going) return html`<div class="qr wait"><span>${t("resume.now")}</span></div>`;
+  if (resume) return html`<div class="qr wait"><span>${t("resume.set", { hm: resetWhen(resume) })}</span><button class="link" onClick=${(e) => { e.stopPropagation(); set(null); }}>${t("resume.cancel")}</button></div>`;
+  const label = reset > Date.now() / 1000 ? t("resume.at", { hm: resetWhen(reset) }) : reset != null ? t("resume.go") : t("resume.after");
+  return html`<div class="qr"><button onClick=${(e) => { e.stopPropagation(); set(reset || 0); }}>${label}</button></div>`;
 }
 
 // "your move" in one line by time: questions and permissions with the sessions that wait, the freshest on top, the
@@ -127,6 +138,7 @@ const moveKey = (e) => e.key;
 // model's task than its project's (stage M, 7.2) is read only: no answer from here, "Reviewed" puts it away
 function Mine({ r, now, onGot, stt, showProject = true }) {
   const [resume, setResume] = useState(r.resume);
+  useEffect(() => setResume(r.resume), [r.resume]);      // the computer's word wins: it moves or drops the continue too
   const llm = llmName(r.llm);                // a computer before 0.18.31 doesn't say: no mark
   // the card goes, and can be brought back for a few seconds (ui/undo.js)
   const got = async (e) => { e && e.stopPropagation(); if (await putAway(r.sid)) onGot && onGot(r.sid); };

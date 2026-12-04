@@ -588,6 +588,40 @@ class UsageStatsTest(unittest.TestCase):
         old = PW.simplify_usage({"rate_limits": {"five_hour": {"utilization": 30, "resets_at": None}}})
         self.assertEqual(old["limits"][0]["name"], "Окно 5 ч")              # the old response format
 
+    def test_limit_until(self):
+        # when a session the usage limit stopped may go on: the limits that hold its model, as a reading says
+        now = time.time()
+
+        def reading(*lims, ts=None):
+            return {"limits": [{"kind": k, "percent": p, "resets_at": at, "model": m} for k, p, at, m in lims],
+                    "ts": now if ts is None else ts}
+        # the 2026-12-04 case: the window has reset and not begun anew — 0 %, no reset time: free, not "don't know"
+        u = reading(("session", 0, None, None), ("weekly_all", 14, now + 6 * 86400, None),
+                    ("weekly_scoped", 26, now + 6 * 86400, "Fable"))
+        self.assertEqual(PW.limit_until(u, "claude-fable-5-2", now), 0.0)
+        # the window used up: its reset; a reset already gone by holds nothing (the reading is late)
+        self.assertEqual(PW.limit_until(reading(("session", 100, now + 600, None)), None, now), now + 600)
+        self.assertEqual(PW.limit_until(reading(("session", 100, now - 5, None)), None, now), 0.0)
+        # two used up: the later reset; Fable's share of the week holds Fable's sessions only, any when the model is
+        # not known; a model named with its version ("Opus 5.5") is matched by its words
+        both = reading(("session", 100, now + 600, None), ("weekly_scoped", 101, now + 3 * 86400, "Fable"))
+        self.assertEqual(PW.limit_until(both, "claude-fable-5-2", now), now + 3 * 86400)
+        self.assertEqual(PW.limit_until(both, "claude-opus-5-5", now), now + 600)
+        self.assertEqual(PW.limit_until(both, None, now), now + 3 * 86400)
+        fable = reading(("weekly_scoped", 100, now + 86400, "Fable"))
+        self.assertEqual(PW.limit_until(fable, "claude-opus-5-5", now), 0.0)
+        self.assertEqual(PW.limit_until(reading(("weekly_scoped", 100, now + 60, "Opus 5.5")), "claude-opus-5-5", now),
+                         now + 60)
+        # used up with no reset time — can't tell; nor can no reading, nor "free" by one taken before the stop
+        self.assertIsNone(PW.limit_until(reading(("session", 100, None, None)), None, now))
+        self.assertIsNone(PW.limit_until(None, None, now))
+        self.assertIsNone(PW.limit_until(reading(("session", 35, now + 600, None), ts=now - 60), None, now, since=now - 30))
+        self.assertEqual(PW.limit_until(reading(("session", 100, now + 600, None), ts=now - 60), None, now, since=now - 30),
+                         now + 600)                       # an older reading still tells a reset ahead
+        # the reply's own shape: the scope's model is kept beside the name
+        lim = PW.simplify_usage(usage_reply(fable=100))["limits"][2]
+        self.assertEqual((lim["model"], lim["percent"]), ("Fable", 100))
+
     def test_reset_text(self):
         now = time.time()
         self.assertIn("через 2 ч 10 мин", T.R.reset_text(now + 2 * 3600 + 600, now))

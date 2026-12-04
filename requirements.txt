@@ -304,13 +304,13 @@ cffi==2.1.1 ; platform_python_implementation != 'PyPy' \
     --hash=sha256:fb92203a88b3d3053034db775110081c49d28be6551923805e039924093761e4 \
     --hash=sha256:fcd22650c908d7b7da162bbfaab594a1227a15d1643a98c68b122ac642fa2264
     # via cryptography
-claude-agent-sdk==0.2.167 \
-    --hash=sha256:06c9b8137f39c5dd8d0959321267c1de006f0458f5a27f645dfbffe479f8e207 \
-    --hash=sha256:139597261e6d7329c3a99fbadcbb6e7835f40bda77fa7d34db53888beef777b8 \
-    --hash=sha256:2947d9fc4e5e172bcf1bb2f7582aec41c52a26f1f7cc88ac231790a80294b294 \
-    --hash=sha256:5dc2e3f08d78913a05ab7dea3e7fe8f5614813a8311f7a098cab6434e0b3b4b4 \
-    --hash=sha256:e3a6aaa40b36aea29fef6d4a96ad1bcfc1700b394896e308c4f261f52b805b7c \
-    --hash=sha256:e9f699d6f00f5f710e696a00010d5efe5ab2de21b040b4e843cbd170f01d1008
+claude-agent-sdk==0.2.189 \
+    --hash=sha256:1d859a142ee6cd97aef972215ed7ab5c09f623018194a6577c7dafbbfa481216 \
+    --hash=sha256:3f52f027373b68080cdcb2f01da01835cf4967a4e9f1647fcd35fdbdfa785591 \
+    --hash=sha256:52787450048ce5eb950106e0566ed7c36544e6fc6c974f11d2c3c8c953612445 \
+    --hash=sha256:7e89e56f968a2f2b09e1a86cb66a937f004fc33948faad66425df847b07c5769 \
+    --hash=sha256:8ac25a2a7499955abb89e5efd7e06489fd3ea71f9b4854dcb719dacf5ddc17c6 \
+    --hash=sha256:b26a6a30a4e2cb025a6f5c95e1ce4469b38fcc51015c392f627bea7c948d67ad
     # via -r requirements.in
 click==8.5.0 ; sys_platform != 'emscripten' \
     --hash=sha256:255bc9599cf7748b4b1a446ccc735421bd08a2ae529a8b88597d3de5664ee360 \

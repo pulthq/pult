@@ -488,6 +488,8 @@ const S = {
   "resume.at": { en: "▶ Continue at {hm}", ru: "▶ Продолжить в {hm}" },
   "resume.after": { en: "▶ Continue after the reset", ru: "▶ Продолжить после сброса" },
   "resume.set": { en: "Will continue at {hm}", ru: "Продолжу в {hm}" },
+  "resume.go": { en: "▶ Continue", ru: "▶ Продолжить" },
+  "resume.now": { en: "The limit is free — continuing", ru: "Лимит свободен — продолжаю" },
   "resume.cancel": { en: "cancel", ru: "отменить" },
   "out.waits": { en: "waits for you {dur}", ru: "ждёт тебя {dur}" },
   "out.failed": { en: "broke off", ru: "оборвался" },

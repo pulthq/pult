@@ -52,7 +52,11 @@ class Attn:
         if watched:
             self.rec[sid]["paged"] = True
         self.log.append([now, pkey, sid, line, bool(waits), fail])
-        self.resume.pop(sid, None)            # a new outcome: an old "continue after the reset" is moot
+        if fail != "rate_limit":
+            # a new outcome: an old "continue after the reset" is moot — unless the limit stopped this turn too: a
+            # background task woke the session before the reset, or the owner's own "go on" did, and the continue the
+            # owner had asked for was gone without a word (2026-11-15, 2026-11-29)
+            self.resume.pop(sid, None)
         d = today(now)
         if self.day.get("d") != d:
             self.day = {"d": d, "p": {}}
