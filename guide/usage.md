@@ -227,7 +227,7 @@ The **Computer** mode, which keeps Telegram silent, ends by itself in the mornin
 | reply to a session's message | continue that session |
 | text in a topic | the topic's current session (🎯 in the pinned card); none — the only open one, else Pult asks once |
 | `/new text`, or `/new` then the text | a new session in this project |
-| files, photos, an album | land in the project's `inbox/<date>/` under their own names; files without words wait for your next message |
+| files, photos, videos, an album | land in the project's `inbox/<date>/` under their own names (up to 20 MB, as Telegram hands bots); files without words wait for your next message |
 | a voice message | becomes text (with a free Groq key, `pult stt`); a quiet line under it says what was heard |
 | `/desk` `/phone` `/auto` `/mode` | where you are: silent at the computer, always sound, or sound after 2 minutes away |
 | `/status`, `/projects`, `/sessions` | what's open now; projects; recent sessions of this project |

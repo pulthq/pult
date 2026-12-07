@@ -2733,6 +2733,22 @@ class DaemonTest(unittest.IsolatedAsyncioTestCase):
             route.reset_mock()
             await self.p.on_message(dict(base, message_id=35, text="И ещё"))          # taken once
             self.assertEqual(R.attachments(route.call_args.args[3])[1], [])
+            # a video sent as a video, not as a file (a phone's screen recording: no name) — saved like a file and goes
+            # on with its caption; without words it waits like any file. It went nowhere before (2026-12-07)
+            route.reset_mock()
+            vid = lambda **kw: {"video": dict({"file_id": "BAAC", "file_size": 10, "mime_type": "video/mp4"}, **kw)}
+            await self.p.on_message(dict(base, message_id=36, caption="Мигает при старте", **vid()))
+            text, paths = R.attachments(route.call_args.args[3])
+            self.assertEqual(text, "Мигает при старте")
+            self.assertEqual(os.path.dirname(paths[0]), day)
+            self.assertRegex(os.path.basename(paths[0]), r"^video-\d{6}\.mp4$")
+            self.assertEqual(Path(paths[0]).read_bytes(), b"%PDF-1.7 test")
+            route.reset_mock()
+            await self.p.on_message(dict(base, message_id=37, **vid(file_name="запись.mov", mime_type="video/quicktime")))
+            route.assert_not_called()
+            await until(lambda: len(self.fake.of("setMessageReaction")) == 3)
+            await self.p.on_message(dict(base, message_id=38, text="Вот"))
+            self.assertEqual([os.path.basename(x) for x in R.attachments(route.call_args.args[3])[1]], ["запись.mov"])
             # an album: three messages, the caption on the second; it goes once, after the last file
             route.reset_mock()
             for i, (name, cap) in enumerate([("a.pptx", None), ("b.docx", "Собери в одну"), ("c.xlsx", None)]):
@@ -9133,6 +9149,18 @@ class DaemonTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([("auto" in rows[k], "rel" in rows[k]) for k in ("web", "relay")], [(False, False)] * 2)
         rows = {r["k"]: r for r in self.p.parts_rows(dict(own, srv={"can": ["want"], "upd": None}))}
         self.assertEqual([("auto" in rows[k], rows[k].get("rel")) for k in ("web", "relay")], [(False, True)] * 2)
+        # the computer and its server on the newest release made: what main has beyond it waits for the next one —
+        # "wait", which the app shows grey, outside "To update"; st stays warn for an older app (the owner, 2026-12-07)
+        v = f["upd"]["have"]
+        cur = dict(own, git=dict(own["git"], gh=dict(self.PARTS_GIT["gh"], last=v)),
+                   srv={"can": ["want"], "upd": {"state": "done", "tag": "v" + v, "have": "v" + v, "ts": 1}})
+        rows = {r["k"]: r for r in self.p.parts_rows(cur)}
+        self.assertEqual([(rows[k]["st"], rows[k].get("wait")) for k in ("web", "relay")], [("warn", True), ("ok", None)])
+        # a release newer than the computer's (Install brings it), the server on another one, its report unknown: as before
+        for git, upd in ((dict(cur["git"], gh=dict(cur["git"]["gh"], last="99.0.0")), cur["srv"]["upd"]),
+                         (cur["git"], dict(cur["srv"]["upd"], have="v0.0.1")), (cur["git"], None)):
+            rows = {r["k"]: r for r in self.p.parts_rows(dict(cur, git=git, srv={"can": ["want"], "upd": upd}))}
+            self.assertEqual((rows["web"]["st"], "wait" in rows["web"]), ("warn", False))
         f["srv"] = {"can": ["want"], "upd": {"state": "run", "step": "fetch", "tag": "v9.1.0", "have": "v9.0.0", "ts": 1}}
         rows = {r["k"]: r for r in self.p.parts_rows(f)}
         self.assertEqual((rows["relay"]["auto"], rows["relay"]["st"], rows["relay"]["srv"]["step"]), (True, "warn", "fetch"))

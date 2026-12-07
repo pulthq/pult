@@ -18,6 +18,9 @@ const PART_IC = { mac: "monitor", web: "server", relay: "relay", phone: "phone",
 const ddmm = (ts) => toDate(ts).toLocaleDateString(locale(), { day: "2-digit", month: "2-digit" });
 const dayOrTime = (ts) => (toDate(ts).toDateString() === new Date().toDateString() ? hhmm(toDate(ts)) : ddmm(ts));
 const commits = (n) => n + "\u00a0" + plural(n, "commit");
+// a part the next release alone brings (the daemon's "wait": the server runs this computer's release, the newest made) —
+// nothing to update: grey "to release", outside "To update: N" (the owner, 2026-12-07: "why so?" at an orange "−1 commit")
+const waits = (r) => (r.wait ? { ...r, st: "info" } : r);
 
 function partChip(r, b) {
   if (r.st === "ok") return r.k === "cc" && (ccRec(r, r.have) || {}).ok ? t("pt.cc.here") : t("pt." + r.k + ".ok", { b });
@@ -28,6 +31,7 @@ function partChip(r, b) {
     if (s && s.state === "run") return t("pt.srv.run", { v: s.tag });
     if (s && s.final) return t("pt.srv.fail", { v: s.tag });
     if (s && s.self && !r.n) return t("pt.srv.self.chip");          // its code is current, its updater isn't (0.18.6)
+    if (r.wait) return t("pt.wait");
     return r.st === "warn" ? "\u2212" + commits(r.n) : t(r.why === "other" ? "pt.other" : "pt.unknown", { b });
   }
   if (r.k === "phone") return t(r.st === "warn" ? "pt.phone.old" : "pt.unknown");
@@ -170,7 +174,7 @@ function Parts() {
     if (u && u.state) set((cur) => cur && { ...cur, rows: cur.rows.map((x) => (x.k === "mac" ? { ...x, upd: u } : x)) });
     reload();
   };
-  const rows = d.rows.slice();
+  const rows = d.rows.map(waits);
   if (OWN_V) {
     const ph = { k: "phone", have: OWN_V, srv: served.v, st: !served.v ? "info" : phoneOld() ? "warn" : "ok" };
     const at = rows.findIndex((r) => r.k === "tabs" || r.k === "hooks");
@@ -415,7 +419,7 @@ function PartsSum({ v }) {
   const [d] = useLive(() => api("parts"), [], (m) => m.kind === "update", 30000, "parts.sum");
   useServed();
   if (!d) return t("set.sum.parts.v", { v });
-  const late = d.rows.filter((r) => r.st === "warn" || r.st === "bad").length + (OWN_V && served.v && phoneOld() ? 1 : 0);
+  const late = d.rows.map(waits).filter((r) => r.st === "warn" || r.st === "bad").length + (OWN_V && served.v && phoneOld() ? 1 : 0);
   return late ? html`<span class="set-late">${t("set.sum.parts.late", { v, n: late })}</span>` : t("set.sum.parts", { v });
 }
 // Settings → Search (stage И, Q187): the search in what was said and in the documents — on or off (off removes the

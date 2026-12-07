@@ -18,6 +18,17 @@ CHROME = _cdp.CHROME
 PORT = _cdp.free_port()
 failures = []
 OWN = "Только после проверки на стенде"
+# a task's top blinking (2026-12-07): count what comes and goes on top — the bar, the line under the head — and the
+# scrolls, while the app hears an event of the open task every 166 ms, as from a running turn
+BLINK = """(async () => { window.__n = {top: 0, line: 0, scroll: 0};
+  const seen = () => [!!document.querySelector('.sess-top'), !!document.querySelector('.session > .wait-line')];
+  let last = seen();
+  new MutationObserver(() => { const s = seen(); if (s[0] !== last[0]) window.__n.top++; if (s[1] !== last[1]) window.__n.line++;
+    last = s; }).observe(document.body, {subtree: true, childList: true});
+  addEventListener('scroll', () => window.__n.scroll++, {passive: true});
+  const m = await import(performance.getEntriesByType('resource').map((e) => e.name).find((u) => /core\\/conn\\.js/.test(u)));
+  const sid = decodeURIComponent((location.hash.match(/#\\/s\\/([^/?]+)/) || [])[1] || '');
+  window.__ev = setInterval(() => m.emit('event', {sid, kind: 'tick'}), 166); return true; })()"""
 
 
 def minutes(text):
@@ -194,6 +205,24 @@ async def main():
             verdict("the open task says another one waits", ok, await js("(document.querySelector('.session') || {}).textContent.slice(0, 200)"))
             line = await js("(document.querySelector('.wait-line .wl-go') || {}).textContent") or ""
             verdict("... in words: how many, or which and what", line.startswith("Твой ход"), line)
+            # it doesn't blink (the owner's video, 2026-12-07: five times a second while a turn ran): the page at its
+            # bottom with the head half in sight, events as a running turn sends them — nothing on top comes and goes
+            doc, head = await js("[document.documentElement.scrollHeight, Math.round(scrollY + document.querySelector('.sess-h').getBoundingClientRect().bottom)]")
+            await cmd("Emulation.setDeviceMetricsOverride", width=412, height=doc - head + 40, deviceScaleFactor=2, mobile=True)
+            await asyncio.sleep(0.3)
+            await js("scrollTo(0, document.documentElement.scrollHeight)")
+            await asyncio.sleep(0.4)
+            await js(BLINK)
+            await asyncio.sleep(2.5)
+            blink = await js("(clearInterval(window.__ev), window.__n)")
+            verdict("the head half in sight, a turn's events: the bar on top and the line don't come and go",
+                    blink["top"] <= 1 and blink["line"] <= 1 and blink["scroll"] <= 1, blink)
+            await cmd("Emulation.setDeviceMetricsOverride", width=412, height=860, deviceScaleFactor=2, mobile=True)
+            await asyncio.sleep(0.3)
+            await js("scrollTo(0, document.documentElement.scrollHeight)")
+            verdict("the head out of sight: the bar on top carries the line too, the one under the head stays",
+                    await until("!!document.querySelector('.sess-top .wait-line') && document.querySelectorAll('.wait-line').length === 2", 40),
+                    await js("document.querySelectorAll('.wait-line').length"))
             sess = await js("location.hash")
             await js("location.hash = '#/projects'")
             verdict("Home's tab carries the count of tasks that wait for you",
