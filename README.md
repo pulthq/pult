@@ -138,7 +138,8 @@ tap the tags to correct them, and your corrections teach Claude. In Telegram the
 The search on Projects reads what was said, not only the titles: your messages, the models' replies and the projects'
 documents, in every task of every project — the VS Code tabs' and the terminal's too. A place it found opens the task
 right there, the word marked; **Only my words** finds what you wrote. The index stays on this computer and only you
-read what it finds — no model sees it.
+read what it finds — no model sees it. A folder not worth searching — a toolchain, a data dump — ask Claude to leave
+out: it lists it in the project's `.pultignore`.
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="media/f-search.en.dark.png"><img src="media/f-search.en.png" width="330" alt="Projects in the app, searching for a word: no title has it, but it was said in two tasks — your message in one, Claude's reply in the other, the word marked — and it is in a document of the project"></picture></p>
 

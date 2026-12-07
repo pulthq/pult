@@ -17,6 +17,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -3010,6 +3011,7 @@ class DaemonTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("pult send", ctx["additionalContext"])
         self.assertIn("multiSelect: true", ctx["additionalContext"])      # ticks on the phone where options combine
         self.assertIn("more than one decision at once", ctx["additionalContext"])   # a decision — a card, not the text
+        self.assertIn(".pultignore", ctx["additionalContext"])             # "don't search there" — Claude writes it (Q191)
         self.assertEqual(await run_hook(ev("SessionStart", source="startup"), extra_env={"PULT_SOCK": str(TMP / "нет.sock")}), "")
         self.assertEqual(await run_hook(ev("Stop"), extra_env={"PULT_SOCK": os.environ["PULT_SOCK"]}), "")
 
@@ -4941,6 +4943,7 @@ class DaemonTest(unittest.IsolatedAsyncioTestCase):
                          ("workspace-write", "on-request", os.path.realpath(str(proj))))
         self.assertIn("CLAUDE.md", start["developerInstructions"])          # Codex reads AGENTS.md only
         self.assertIn("pult send", start["developerInstructions"])          # files to the phone, as Claude is told
+        self.assertIn(".pultignore", start["developerInstructions"])        # a folder out of the search, as Claude is told
         self.assertEqual(start["config"], {"sandbox_workspace_write.writable_roots": [str(pultd.OUTBOX)]})  # a dotted key
         # its commands get only Pult's names `pult send` needs: the task, this daemon's home and link — nothing else
         # of the daemon's own (its settings and keys)
@@ -10973,6 +10976,177 @@ class IndexTest(unittest.TestCase):
         IX.remove(self.home)
         self.assertFalse(db.exists())
 
+    def docs_of(self, root, **kw):
+        return sorted(os.path.relpath(p, root).replace(os.sep, "/") for p, _, _ in IX.project_docs(str(root), **kw))
+
+    def test_a_project_inside_another(self):
+        # each folder is walked once, for its own project, in any order of the list; a quiet round rewrites no row
+        # (before 2026-12-06: walked twice, each row rewritten twice a round, the project of the later walk winning)
+        inner = self.proj / "group" / "inner"
+        (inner / "docs").mkdir(parents=True)
+        for i in range(3):
+            (inner / "docs" / ("d%d.md" % i)).write_text("inner swap %d\n" % i, encoding="utf-8")
+        (self.proj / "README.md").write_text("outer swap\n", encoding="utf-8")
+        self.assertEqual(self.docs_of(self.proj, skip={IX.norm(str(inner) + os.sep)}), ["README.md"])
+        self.assertEqual(self.docs_of(self.proj), ["README.md", "group/inner/docs/d0.md", "group/inner/docs/d1.md",
+                                                   "group/inner/docs/d2.md"])
+        outer_pr, inner_pr = {"pkey": self.pkey, "path": str(self.proj)}, {"pkey": "-inner", "path": str(inner)}
+        for order in ([outer_pr, inner_pr], [inner_pr, outer_pr]):
+            IX.remove(self.home)
+            self.what(projects=order)
+            ix = IX.Indexer(self.home)
+            try:
+                walked = [x for x in ix.files(ix.load_what(), True) if x[0] == "doc"]
+                self.assertEqual(len(walked), 4)
+                self.assertEqual(ix.round(docs=True), (4, 0))
+                owners = dict(ix.db.execute("SELECT pkey, COUNT(*) FROM files WHERE kind='doc' GROUP BY pkey").fetchall())
+                self.assertEqual(owners, {self.pkey: 1, "-inner": 3})
+                said = []
+                ix.db.set_trace_callback(said.append)
+                self.assertEqual(ix.round(docs=True), (0, 0))
+                ix.db.set_trace_callback(None)
+                self.assertEqual([s for s in said if s.startswith("UPDATE files SET pkey")], [])
+                self.assertEqual(IX.find(self.home / IX.DB_NAME, "inner swap", pkey="-inner")["docs"][0]["n"], 1)
+            finally:
+                ix.db.close()
+        # one folder named by two projects: walked once, for the first
+        self.what(projects=[{"pkey": "-a", "path": str(inner)}, {"pkey": "-b", "path": str(inner) + os.sep}])
+        ix = IX.Indexer(self.home)
+        try:
+            self.assertEqual({x[3] for x in ix.files(ix.load_what(), True) if x[0] == "doc"}, {"-a"})
+            self.assertEqual(len([x for x in ix.files(ix.load_what(), True) if x[0] == "doc"]), 3)
+        finally:
+            ix.db.close()
+
+    def test_worktrees_out_submodules_in(self):
+        # a linked worktree is a copy of a repository (its git folder has commondir); a submodule's .git is a file too,
+        # but its files are its own. The folder's own walk is the only cost: its .git is in the list read anyway
+        gd = self.proj / ".gitdirs"
+        for name, common in (("wt", True), ("rel", True), ("sub", False)):
+            (gd / name).mkdir(parents=True)
+            if common:
+                (gd / name / "commondir").write_text("../..\n")
+            (self.proj / name).mkdir()
+            (self.proj / name / "notes.md").write_text("swap\n", encoding="utf-8")
+        (self.proj / "wt" / ".git").write_text("gitdir: %s\n" % (gd / "wt"))
+        (self.proj / "rel" / ".git").write_text("gitdir: ../.gitdirs/rel\n")
+        (self.proj / "sub" / ".git").write_text("gitdir: ../.gitdirs/sub\n")
+        (self.proj / "odd").mkdir()
+        (self.proj / "odd" / ".git").write_text("not a pointer\n")
+        (self.proj / "odd" / "notes.md").write_text("swap\n", encoding="utf-8")
+        self.assertEqual(self.docs_of(self.proj), ["odd/notes.md", "sub/notes.md"])
+        self.assertEqual(self.docs_of(self.proj / "wt"), ["notes.md"])          # a worktree opened as a project is walked
+        if hasattr(os, "mkfifo"):
+            # an agent's pipe where the walk reads (.git in a folder, .pultignore) is not waited on: opened plainly,
+            # it would hang the indexer for good
+            piped = self.home / "piped"
+            (piped / "x").mkdir(parents=True)
+            os.mkfifo(piped / "x" / ".git")
+            os.mkfifo(piped / IX.IGNORE_NAME)
+            (piped / "x" / "notes.md").write_text("swap\n", encoding="utf-8")
+            got = []
+            t = threading.Thread(target=lambda: got.append(self.docs_of(piped)), daemon=True)
+            t.start()
+            t.join(10)
+            self.assertEqual(got, [["x/notes.md"]])
+            # nor is a link followed there: it could lead to a device
+            os.unlink(piped / IX.IGNORE_NAME)
+            (self.home / "rules").write_text("x\n", encoding="utf-8")
+            os.symlink(self.home / "rules", piped / IX.IGNORE_NAME)
+            self.assertEqual(IX.ignore_rules(str(piped)), [])
+            self.assertEqual(self.docs_of(piped), ["x/notes.md"])
+        if not shutil.which("git"):
+            return
+        # the same with git itself: `git worktree add` and `git submodule add`
+        (self.home / "gitconfig").write_text("")
+        env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(self.home / "gitconfig"), GIT_AUTHOR_NAME="t",
+                   GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+        git = lambda *a, cwd: subprocess.run(["git", "-c", "protocol.file.allow=always", *a], cwd=cwd, env=env,
+                                              check=True, capture_output=True)
+        lib, repo = self.home / "lib", self.home / "repo"
+        for d, doc in ((lib, "LIB.md"), (repo, "README.md")):
+            d.mkdir()
+            git("init", "-q", cwd=d)
+            (d / doc).write_text("swap\n", encoding="utf-8")
+            git("add", ".", cwd=d)
+            git("commit", "-qm", "init", cwd=d)
+        git("submodule", "add", "-q", str(lib), "comp/lib", cwd=repo)
+        git("commit", "-qm", "sub", cwd=repo)
+        git("worktree", "add", "-q", "worktrees/feat", "-b", "feat", cwd=repo)
+        self.assertTrue((repo / "worktrees" / "feat" / "README.md").exists())
+        self.assertEqual(self.docs_of(repo), ["README.md", "comp/lib/LIB.md"])
+
+    def test_the_home_folder(self):
+        # a task started in ~ makes ~ a project: its tasks are read, but its files aren't the project's documents (on a
+        # Mac ~/Library, the apps' own); a project inside ~ is walked as always
+        me = self.home / "me"
+        (me / "Library" / "App").mkdir(parents=True)
+        (me / "Library" / "App" / "log.txt").write_text("swap subscription\n", encoding="utf-8")
+        (me / "work").mkdir()
+        (me / "work" / "plan.md").write_text("swap plan\n", encoding="utf-8")
+        (self.roots / "-me").mkdir()
+        self.chat()
+        (self.roots / self.pkey / "11111111-2222-3333-4444-555555555555.jsonl").rename(
+            self.roots / "-me" / "11111111-2222-3333-4444-555555555555.jsonl")
+        with mock.patch.dict(os.environ, {"HOME": str(me), "USERPROFILE": str(me)}):
+            self.assertTrue(IX.above_home(str(me)) and IX.above_home(str(me) + os.sep) and IX.above_home(str(self.home)))
+            self.assertTrue(IX.above_home(os.path.abspath(os.sep)))
+            self.assertFalse(IX.above_home(str(me / "work")) or IX.above_home(str(self.home / "mex")))
+            self.what(projects=[{"pkey": "-me", "path": str(me)}, {"pkey": "-me-work", "path": str(me / "work")}])
+            ix = IX.Indexer(self.home)
+            try:
+                ix.round(docs=True)
+                r = IX.find(self.home / IX.DB_NAME, "swap")
+                self.assertEqual([d["path"] for d in r["docs"]], [str(me / "work" / "plan.md")])
+                self.assertEqual([t["pkey"] for t in r["tasks"]], ["-me"])          # what was said in ~ is found
+            finally:
+                ix.db.close()
+
+    def test_pultignore(self):
+        # a project's own list of what the search leaves out: paths from the project's folder, names at any depth,
+        # masks; a slash at the end — folders only; no "!"
+        (self.proj / IX.IGNORE_NAME).write_text("\n".join([
+            "# the toolchain: thousands of pages nobody searches",
+            "infra/tools/toolchains/", "drafts", "*.log.md", "/top-only.md", "docs/old/*.html", "old.md/",
+            "!infra/tools/toolchains/keep.md", "  ", "\\win\\style\\"]) + "\n", encoding="utf-8")
+        for rel in ("infra/tools/toolchains/a.md", "infra/tools/toolchains/keep.md", "infra/tools/b.md", "x/drafts/c.md",
+                    "y/run.log.md", "top-only.md", "sub/top-only.md", "docs/old/p.html", "docs/old/q.md",
+                    "docs/new/p.html", "z/old.md/inside.md", "w/old.md", "win/style/s.md", "win/s.md"):
+            (self.proj / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.proj / rel).write_text("swap\n", encoding="utf-8")
+        self.assertEqual(self.docs_of(self.proj), ["docs/new/p.html", "docs/old/q.md", "infra/tools/b.md",
+                                                   "sub/top-only.md", "w/old.md", "win/s.md"])
+        (self.proj / IX.IGNORE_NAME).unlink()
+        self.assertEqual(len(self.docs_of(self.proj)), 14)
+
+    def test_a_slow_walk_comes_less_often(self):
+        # the walk holds a slow disk ~5 % of the time at most; one cut short at DOC_DIRS_MAX is told once
+        self.assertEqual(IX.docs_gap(0.5), IX.DOCS_EVERY)
+        self.assertEqual(IX.docs_gap(90), 90 * IX.DOCS_DUTY)
+        for i in range(4):
+            (self.proj / ("f%d" % i)).mkdir()
+            (self.proj / ("f%d" % i) / "n.md").write_text("swap\n", encoding="utf-8")
+        info = {}
+        with mock.patch.object(IX, "DOC_DIRS_MAX", 3):
+            self.assertEqual(len(IX.project_docs(str(self.proj), info=info)), 2)
+            self.assertEqual(info, {"dirs": 3, "cut": True})
+            self.what()
+            ix = IX.Indexer(self.home)
+            try:
+                ix.walk_s = -1.0
+                with mock.patch.object(IX, "log") as told:
+                    ix.round(docs=False)
+                    self.assertEqual(ix.walk_s, -1.0)                 # a round without the walk keeps the last walk's time
+                    ix.round(docs=True)
+                    ix.round(docs=True)
+                self.assertEqual(len(told.call_args_list), 1)
+                self.assertIn("stopped at 3 folders", told.call_args.args[0])
+                self.assertGreaterEqual(ix.walk_s, 0)
+            finally:
+                ix.db.close()
+        IX.project_docs(str(self.proj), info=info)
+        self.assertEqual(info, {"dirs": 5, "cut": False})
+
     def test_snippet(self):
         text = "начало " + "слово " * 60 + "здесь ГЕЙТВЕЙ ёлка " + "хвост " * 60
         s = IX.snippet(text, ["гейтвей"])
@@ -11000,7 +11174,9 @@ class IndexTest(unittest.TestCase):
                 self.assertEqual(os.stat(self.home / IX.DB_NAME).st_mode & 0o777, 0o600)
             p.stdin.close()                              # the daemon gone: its child goes too
             self.assertEqual(p.wait(10), 0)
-            self.assertIn(b"the first round: 4 places in 1 files", p.stderr.read())
+            said = p.stderr.read()
+            self.assertIn(b"the first round: 4 places in 1 files", said)
+            self.assertIn(b"the walk through the projects' folders: 1 folders, 0 documents, ", said)   # once a start
         finally:
             if p.poll() is None:
                 p.kill()

@@ -725,7 +725,8 @@ RULES = ("This project's rules for coding agents are in CLAUDE.md at the root of
 SEND_RULE = ("When the owner asks for a file, or the task is to hand them one, send it to their phone with "
              "`pult send <file>... [-m \"caption\"]`: it arrives in this project's Telegram topic. Only files inside "
              "this project's folder, up to 50 MB each. It works inside the sandbox; files the owner sends from "
-             "Telegram are saved in this project's inbox/<date>/ folder.")
+             "Telegram are saved in this project's inbox/<date>/ folder. When the owner asks to keep a folder out of "
+             "Pult's search, add it to .pultignore at the project's root: one folder or mask per line.")
 FAILS = {kind: "codex_" + kind for kind in set(ERROR_KINDS.values()) | {"network", "access"}}
 
 

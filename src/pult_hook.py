@@ -26,12 +26,15 @@ EVENTS = ["SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure
           "Stop", "StopFailure", "SessionEnd", "PermissionRequest"]     # StopFailure: an API error ended the turn
 WAIT_TIMEOUT = 6 * 3600 + 60             # wait up to 6 h for a Telegram answer; the Mac dialog stays open meanwhile
 # what a session learns at its start (and again after a resume or a compaction) while Pult runs: how to hand the owner
-# a file (stage F), when to ask as a card and how, so the phone can tick several answers. SessionStart's additionalContext reaches the
+# a file (stage F), how to keep a folder out of the search (the owner needn't know .pultignore is there, Q191), when to
+# ask as a card and how, so the phone can tick several answers. SessionStart's additionalContext reaches the
 # model — probe tests/probe_sessionctx.py, 2.1.300/2.1.301; what the asking sentence changes — tests/probe_multiselect.py
+IGNORE_NOTE = ("When the owner asks to keep a folder out of Pult's search, add it to .pultignore at the project's root: "
+               "one folder or mask per line.")
 FILES_NOTE = ("Pult, a Telegram remote for Claude Code, runs on this computer. When the owner asks for a file, or the task "
               "is to hand them one, send it to their phone with `pult send <file>... [-m \"caption\"]`: it arrives in this "
               "project's Telegram topic. Only files inside this project's folder, up to 50 MB each. Files the owner sends "
-              "from Telegram are saved in this project's inbox/<date>/ folder.")
+              "from Telegram are saved in this project's inbox/<date>/ folder. " + IGNORE_NOTE)
 # Claude rarely sets multiSelect and glues combinations into single options instead ("only A" / "A and B"): 2 of 76
 # questions on the owner's computer had ticks, 2026-10-15…26 (tools/ask_stats.py) — the phone shows ticks and "Done"
 # only when the question asks for them. And the owner taps: the 4 of 123 questions they answered in their own words,

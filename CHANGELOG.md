@@ -4,6 +4,21 @@ Versions 0.x come before the first public release. Newest first.
 
 ## Unreleased
 
+## 0.18.73 — 2026-12-07
+
+- **The search walks the projects' folders more gently.** Every ten minutes the indexer walked each project's folder
+  whole. A project inside another was walked twice, and each walk rewrote its documents' rows in the index twice; which
+  project a document went to depended on the list's order, so a search within the inner project could miss it. Now each
+  folder is walked once, for its own project: the walk doesn't enter another project's folder. Linked git worktrees,
+  copies of a repository, are skipped; submodules stay. A project whose folder is the home folder (tasks started in ~)
+  no longer has its files indexed: on a Mac that was ~/Library, the apps' own files — on one computer 29 % of the
+  index, a VPN client's log rewritten every hour among them. Its tasks are found as before. A project's `.pultignore`
+  leaves out what it names, one folder or mask per line (a path from the project's folder, or a name at any depth):
+  ask Claude or Codex not to search a folder, and it writes the file. A walk that takes long comes less often — not
+  sooner than twenty times its own time, ten minutes at least — so on a slow disk (ZFS on HDDs, where a low priority
+  holds no read back) it takes about 5 % of the time. The log says, once a start, how many folders and documents the
+  walk went through and how long it took; a walk cut short at 20 000 folders says so, once.
+
 ## 0.18.72 — 2026-12-04
 
 - **"Continue after the reset" checks the limit itself.** Tapped once the limit had reset, the button said "don't know

@@ -10,12 +10,19 @@ ends with the daemon (its stdin closes). The daemon asks the index itself (`find
 What counts: the owner's prompts and the models' replies (Claude Code, other vendors in their own homes, Codex tasks
 Pult runs); `.md`, `.txt`, `.html` files in the projects' folders. Not: what commands printed, Claude Code's own
 records (meta, compacted summaries, subagents' chats), PDFs, pictures, code. Measured on the owner's Mac 2026-11-13:
-249 tasks, 3.7 GB of transcripts with 24 MB of words in them; about 45 MB of text in documents."""
+249 tasks, 3.7 GB of transcripts with 24 MB of words in them; about 45 MB of text in documents.
+
+A project's folder is walked for its own documents only (2026-12-06, a user's server on slow disks): another project
+inside it is walked as itself, a linked git worktree is a copy of a repository walked already, the home folder is
+where tasks start, not a project's folder (on a Mac ~/Library: the apps' own files), and a project's .pultignore leaves
+out what it names. A walk that takes long comes less often: it holds the disk about a twentieth of the time."""
+import fnmatch
 import html as H
 import json
 import os
 import re
 import sqlite3
+import stat
 import sys
 import threading
 import time
@@ -25,10 +32,14 @@ from pathlib import Path
 DB_NAME = "search.db"
 WHAT_NAME = "search-what.json"
 CYCLE = 20                     # s between looks for what is new
-DOCS_EVERY = 600               # s between walks through the projects' folders
+DOCS_EVERY = 600               # s between walks through the projects' folders at least…
+DOCS_DUTY = 20                 # … and this many times the last walk's own time: on a slow disk (a server's ZFS on HDDs,
+                               # where a low priority doesn't hold the reads back) the walk takes ~5 % of the time
 DOC_EXT = (".md", ".markdown", ".txt", ".html", ".htm")
 DOC_MAX = 2 * 1024 * 1024      # a bigger document is a dump or a page of pictures, not something one wrote
 DOC_DIRS_MAX = 20000           # folders walked in one project at most: a project with a data dump inside stays cheap
+IGNORE_NAME = ".pultignore"    # a project's own list of what the search leaves out (ignore_rules)
+IGNORE_MAX = 64 * 1024         # bytes of it read at most
 CHUNK = 1200                   # characters of a document in one place
 TEXT_MAX = 64 * 1024           # a message longer than this is kept by its beginning
 READ_MAX = 32 * 1024 * 1024    # bytes of one transcript read in one go; the rest comes on the next round
@@ -283,17 +294,109 @@ def secret_like(rel):
     return pult_files.secret_like(rel)
 
 
-def project_docs(root):
+def norm(path):
+    """A folder as two of them are compared: no trailing separator, no `..`, the case where the system ignores it."""
+    return os.path.normcase(os.path.normpath(path))
+
+
+def above_home(path):
+    """Whether a folder is the home folder or holds it. A task started in ~ makes ~ a project, but what lies there isn't
+    the project's documents: on the owner's Mac the walk of ~ spent its 20 000 folders in ~/Library — 29 % of the index
+    was the apps' own files there (the Android SDK's pages, VS Code's update cache, a VPN client's log with its
+    subscription links, read anew each hour), 2026-12-06. Its tasks are read as any project's."""
+    home = os.path.expanduser("~")
+    if not home or home == "~":
+        return False
+    h, p = norm(home), norm(path)
+    return h == p or h.startswith(p.rstrip(os.sep) + os.sep)
+
+
+def read_head(path, n):
+    """Up to n bytes of a plain file, or None. The walk reads files an agent can write (a .git file, .pultignore), and
+    a pipe opened as a file would hang the indexer for good, waiting for a writer: it is opened without waiting and
+    without following a link (one could lead to a device), and only a plain file is read — not a pipe, a device, a
+    link or a folder."""
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        return os.read(fd, n) if stat.S_ISREG(os.fstat(fd).st_mode) else None
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def linked_worktree(top):
+    """Whether a folder whose .git is a file is a linked worktree (`git worktree add`) — a copy of a repository the walk
+    meets anyway. Its .git names its git folder (`gitdir: …`, a path of its own or from the folder), and a worktree's
+    git folder has `commondir`. A submodule's .git is a file too, but its git folder has no commondir: its files are
+    its own and stay in (git 2.54, 2026-12-06)."""
+    head = read_head(os.path.join(top, ".git"), 4096)
+    if head is None:
+        return False
+    head = head.decode("utf-8", "replace")
+    if not head.startswith("gitdir:"):
+        return False
+    gd = (head[7:].strip().splitlines() or [""])[0].strip()
+    return bool(gd) and os.path.isfile(os.path.join(top, gd, "commondir"))
+
+
+def ignore_rules(root):
+    """A project's .pultignore → [(pattern, anchored, dirs_only)]: one pattern a line, `#` begins a note. A pattern with
+    a slash inside is a path from the project's folder (`infra/tools/toolchains`, `docs/old/*.html`); one without, a
+    name met at any depth (`toolchains`, `*.log`); a slash at its end — folders only. Masks as in a shell: `*`, `?`,
+    `[…]`. No `!` — such a line is skipped: what is left out stays out. Claude writes it when the owner asks not to
+    search somewhere; the owner needn't know it is there. No file — none."""
+    data = read_head(os.path.join(root, IGNORE_NAME), IGNORE_MAX)
+    if data is None:
+        return []
+    out = []
+    for line in data.decode("utf-8", "replace").splitlines():
+        p = line.strip().replace("\\", "/")
+        if not p or p.startswith(("#", "!")):
+            continue
+        dirs_only, anchored = p.endswith("/"), p.startswith("/")
+        p = p.strip("/")
+        if p:
+            out.append((p, anchored or "/" in p, dirs_only))
+    return out
+
+
+def ignored(rules, rel, name, is_dir):
+    """Whether .pultignore's rules leave out `name` in the folder `rel` (from the project's, with `/`; "." — the project's
+    own)."""
+    path = name if rel == "." else rel + "/" + name
+    for p, anchored, dirs_only in rules:
+        if (is_dir or not dirs_only) and fnmatch.fnmatch(path if anchored else name, p):
+            return True
+    return False
+
+
+def project_docs(root, skip=frozenset(), info=None):
     """The documents of a project's folder: (path, size, mtime) — without hidden folders, dependencies and builds,
-    without what looks like keys or settings (Telegram's rule: pult_files.secret_like)."""
-    out, dirs = [], 0
+    without what looks like keys or settings (Telegram's rule: pult_files.secret_like). Not walked either: another
+    project's folder inside this one (`skip`, by norm — it is walked as itself, and its documents are its own), a linked
+    git worktree (a user had 165 in two projects, each walked whole every round), what the project's .pultignore names.
+    Whether a folder is a worktree costs nothing more: its .git is in the list the walk reads anyway. `info` (a dict)
+    gets the folders walked and whether the walk was cut short at DOC_DIRS_MAX."""
+    out, dirs, cut = [], 0, False
+    rules = ignore_rules(root)
     for top, ds, fs in os.walk(root):
         dirs += 1
         if dirs > DOC_DIRS_MAX:
+            cut = True
             break
-        ds[:] = [d for d in ds if not d.startswith(".") and d not in SKIP_DIRS and not d.endswith(".egg-info")]
+        if ".git" in fs and top != root and linked_worktree(top):
+            ds[:] = []
+            continue
+        rel = os.path.relpath(top, root).replace(os.sep, "/") if rules else "."
+        ds[:] = [d for d in ds if not d.startswith(".") and d not in SKIP_DIRS and not d.endswith(".egg-info")
+                 and not (skip and norm(os.path.join(top, d)) in skip) and not (rules and ignored(rules, rel, d, True))]
         for name in fs:
-            if not name.lower().endswith(DOC_EXT) or name.startswith("."):
+            if not name.lower().endswith(DOC_EXT) or name.startswith(".") or rules and ignored(rules, rel, name, False):
                 continue
             p = os.path.join(top, name)
             try:
@@ -302,6 +405,8 @@ def project_docs(root):
                 continue
             if 0 < st.st_size <= DOC_MAX and not secret_like(os.path.relpath(p, root)):
                 out.append((p, st.st_size, st.st_mtime))
+    if info is not None:
+        info.update(dirs=min(dirs, DOC_DIRS_MAX), cut=cut)
     return out
 
 
@@ -355,6 +460,12 @@ class Indexer:
         self.home = Path(home)
         self.db = open_db(self.home / DB_NAME)
         self.docs_at = 0.0
+        self.walk_s = 0.0              # how long the last walk through the projects' folders took…
+        self.walk_dirs = 0             # … the folders it went through…
+        self.walk_docs = 0             # … and the documents it found
+        self.walk_told = False         # the journal heard of this process's first walk
+        self.gap_told = 0.0            # when the journal last heard that walks come less often
+        self.cut_told = set()          # projects whose walk stopped at DOC_DIRS_MAX, told once
         self.what_mt = None
         self.what = None
 
@@ -370,18 +481,35 @@ class Indexer:
         return self.what
 
     def files(self, what, docs):
-        """Everything to look at in this round: (kind, path, sid, pkey)."""
+        """Everything to look at in this round: (kind, path, sid, pkey). With `docs` — the projects' documents: each
+        folder walked once, for the first project naming it, without the projects inside it — a document is its own
+        project's. Before 2026-12-06 a project inside another was walked twice, and each round rewrote its documents'
+        rows twice, the project of the later walk winning — the outer one, by the list's order, as often as not."""
         out = []
-        for pr in what.get("projects") or []:
-            pkey = pr.get("pkey")
-            if not pkey:
-                continue
+        prs = [pr for pr in what.get("projects") or [] if pr.get("pkey")]
+        for pr in prs:
             for root in what.get("roots") or []:
-                d = Path(root) / pkey
+                d = Path(root) / pr["pkey"]
                 if d.is_dir():
-                    out += [("cc", str(f), f.stem, pkey) for f in sorted(d.glob("*.jsonl"))]
-            if docs and pr.get("path") and os.path.isdir(pr["path"]):
-                out += [("doc", p, None, pkey) for p, _, _ in project_docs(pr["path"])]
+                    out += [("cc", str(f), f.stem, pr["pkey"]) for f in sorted(d.glob("*.jsonl"))]
+        if docs:
+            walks = {}
+            for pr in prs:
+                if pr.get("path") and os.path.isdir(pr["path"]):
+                    walks.setdefault(norm(pr["path"]), (os.path.normpath(pr["path"]), pr["pkey"]))
+            self.walk_dirs = self.walk_docs = 0
+            for key, (path, pkey) in walks.items():
+                if above_home(path):
+                    continue
+                info = {}
+                found = project_docs(path, set(walks) - {key}, info)
+                out += [("doc", p, None, pkey) for p, _, _ in found]
+                self.walk_dirs += info["dirs"]
+                self.walk_docs += len(found)
+                if info["cut"] and key not in self.cut_told:
+                    self.cut_told.add(key)
+                    log("the walk of %s stopped at %d folders — a %s there can leave the rest out"
+                        % (path, DOC_DIRS_MAX, IGNORE_NAME))
         for cx in what.get("codex") or []:
             if cx.get("path") and cx.get("sid"):
                 out.append(("cx", cx["path"], cx["sid"], cx.get("pkey")))
@@ -396,7 +524,10 @@ class Indexer:
         added = dropped = 0
         seen = set()
         last = time.monotonic()
-        for kind, path, sid, pkey in self.files(what, docs):
+        files = self.files(what, docs)
+        if docs:
+            self.walk_s = time.monotonic() - last
+        for kind, path, sid, pkey in files:
             seen.add(path)
             try:
                 st = os.stat(path)
@@ -457,8 +588,9 @@ class Indexer:
         """Rounds until the daemon is gone; the numbers the app shows go to meta."""
         first = meta_get(self.db, "first_done") is None
         t0 = time.monotonic()
+        gap = DOCS_EVERY
         while True:
-            docs = time.time() - self.docs_at >= DOCS_EVERY
+            docs = time.time() - self.docs_at >= gap
             try:
                 added, dropped = self.round(docs)
             except sqlite3.Error as e:
@@ -467,6 +599,14 @@ class Indexer:
                 continue
             if docs and self.what:
                 self.docs_at = time.time()
+                gap = docs_gap(self.walk_s)
+                if not self.walk_told:          # once a start: what the walk costs on this disk, for anyone asked
+                    self.walk_told = True
+                    log("the walk through the projects' folders: %d folders, %d documents, %.1f s"
+                        % (self.walk_dirs, self.walk_docs, self.walk_s))
+                if gap > DOCS_EVERY and time.time() - self.gap_told >= 3600:
+                    self.gap_told = time.time()
+                    log("the walk through the projects' folders took %.0f s — the next one in %.0f min" % (self.walk_s, gap / 60))
             now = time.time()
             meta_put(self.db, "last", now)
             if first and self.what and docs:
@@ -486,6 +626,14 @@ class Indexer:
                 log("big round: starting anew to give its memory back")
                 os.execv(sys.executable, [sys.executable] + sys.orig_argv[1:])
             time.sleep(CYCLE)
+
+
+def docs_gap(walk_s):
+    """Seconds from one walk through the projects' folders to the next: DOCS_EVERY, or longer when the walk itself took
+    long — a twentieth of the time at most on any disk. The child's low priority holds its reads back on a Mac
+    (taskpolicy -b); on Linux `nice` is about the processor, and ZFS weighs no reader above another (a user's server on
+    HDDs: the walk slowed everything there, 2026-12-06)."""
+    return max(DOCS_EVERY, DOCS_DUTY * walk_s)
 
 
 def child_main(home):
