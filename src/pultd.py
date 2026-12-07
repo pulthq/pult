@@ -105,7 +105,7 @@ UPLOAD_MAX = 6 * 1024 * 1024    # bytes of one picture sent from the app (the ap
 UPLOADS_MAX = 3                 # pictures per message
 ALBUM_WAIT = 2.0                # s after an album's last file: Telegram sends its files as separate messages
 STT_DROP = 300                  # s: a replaced speech client closes this much later — a recording on its way finishes first
-VERSION = "0.18.73"
+VERSION = "0.18.74"
 LOG_FILE = Path(os.environ.get("PULT_LOG") or pult_os.LOG_DIR / "pult.log").expanduser()
 SETTINGS = Path("~/.claude/settings.json").expanduser()
 TAB_CONF = Path("~/.config/pult/tab.json").expanduser()          # tab wrapper: folders and verified versions
@@ -2524,7 +2524,7 @@ class Pult(Api, Parts):
             await self.cmd_sessions(topic, here)
         elif cmd == "/stop":
             await self.cmd_stop(rep_id, here, topic, mid)
-        elif cmd == "/new" and not rest and not (m.get("photo") or m.get("document") or spoken):
+        elif cmd == "/new" and not rest and not (m.get("photo") or m.get("document") or m.get("video") or spoken):
             # a bare /new — a tap in the command menu: the next text in this topic starts a new session
             if topic and topic["path"]:
                 self.new_next.add(here)
@@ -2545,7 +2545,7 @@ class Pult(Api, Parts):
             if heard:
                 body = R.spoken_body(body)       # Claude is told the words were spoken: misheard words are to be expected
             fresh = cmd == "/new" or here in self.new_next
-            if m.get("photo") or m.get("document"):
+            if m.get("photo") or m.get("document") or m.get("video"):
                 gid = m.get("media_group_id")
                 album = self.album_start(gid, mid, topic, thread, here) if gid else None
                 marks = await self.take_files(m, topic, here)
@@ -2582,12 +2582,18 @@ class Pult(Api, Parts):
     # ----- files from the owner (stage F) -----
 
     async def take_files(self, m, topic, here):
-        """A file or a photo from Telegram → the project's inbox/<date>/ under its own name (a photo: "photo-<time>.jpg");
-        outside a project topic — Pult's own inbox. Returns the marks for Claude's text: the path, or a line about a file
-        Telegram won't hand over (over 20 MB) — the owner is told that in the topic as well."""
+        """A file, a photo or a video from Telegram → the project's inbox/<date>/ under its own name (a photo:
+        "photo-<time>.jpg"); outside a project topic — Pult's own inbox. Returns the marks for Claude's text: the path,
+        or a line about a file Telegram won't hand over (over 20 MB) — the owner is told that in the topic as well."""
         if m.get("document"):
             f = m["document"]
             name = F.safe_name(f.get("file_name"), "file")
+        elif m.get("video"):
+            # a video sent as a video, not as a file: it came as "[attachment]" and went nowhere (2026-12-07). A phone's
+            # screen recording has no name — "video-<time>.mp4", the extension by its type
+            f = m["video"]
+            ext = {"video/quicktime": ".mov", "video/webm": ".webm"}.get(f.get("mime_type"), ".mp4")
+            name = F.safe_name(f.get("file_name") or "video-%s%s" % (time.strftime("%H%M%S"), ext))
         else:
             f = m["photo"][-1]
             name = "photo-%s.jpg" % time.strftime("%H%M%S")

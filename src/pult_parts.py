@@ -706,6 +706,10 @@ class Parts:
             srv = f.get("srv")
             auto = bool(srv and "want" in srv["can"])
             upd_srv = (srv or {}).get("upd") or {}
+            # the server runs the release this computer runs, and it is the newest one made: what the folder has beyond
+            # it isn't released yet — no Install brings it, only the next release
+            last = (g.get("gh") or {}).get("last")
+            released = bool(last) and last == upd.get("have") and upd_srv.get("have") == "v" + last
             for part in ("web", "relay"):
                 b = g.get(part)
                 if b:
@@ -740,6 +744,11 @@ class Parts:
                     # the server with the next release, by itself — nothing to deploy there by hand (the owner,
                     # 2026-11-28, under "deploy the app again… install.sh after git pull": "what is this lag?")
                     row["rel"] = True
+                    # nothing to update, then: the app shows it grey, "to release", outside "To update: N" (the owner,
+                    # 2026-12-07, at an orange "−1 commit" right after Install: "why so?"); st stays warn for an app
+                    # before this one, which knows no "wait"
+                    if b and b["n"] and released:
+                        row["wait"] = True
                 rows.append(row)
         tabs, cc = f["tabs"], f["cc"]
         if tabs or cc["wrapped"]:

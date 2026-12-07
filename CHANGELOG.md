@@ -4,6 +4,29 @@ Versions 0.x come before the first public release. Newest first.
 
 ## Unreleased
 
+## 0.18.74 — 2026-12-07
+
+- **A project's folder under its title when you pick one.** A project made from the phone has a title in words and a
+  folder in Latin ("Garden notes" in `garden_notes`), and the folder is the name VS Code, the terminal and Claude use.
+  The list of projects in New task, and its Project field once one is picked, now show the folder in grey under the
+  title when the two differ; a project named after its folder keeps one line.
+- **A video sent to a project's topic is kept.** Pult took files and photos from Telegram, not videos: a video sent as
+  a video, not as a file, went nowhere — without a caption it vanished without a word, with one only the words went
+  on. Now it lands in the project's `inbox/<date>/` like any file — a phone's screen recording, which has no name, as
+  `video-<time>.mp4` — and goes on with its caption or waits for your next message; up to 20 MB, as Telegram hands
+  bots files.
+- **A task's top no longer blinks.** While a turn ran in a short task — its header half in sight — with another task
+  waiting for you, the top of the screen switched between the header, the "Your move" line and the bar with the
+  project five times a second. The line moved between its place under the header and the bar on top as the header
+  left the screen or came back, and its own height sent the header out of sight and back; each move asked the computer
+  again. The line now stays under the header, the bar on top shows a copy of it, and both come from one request.
+- **What only a release brings is grey.** In "Pult and its parts", in the folder releases are made from, the App and
+  Relay rows of a server that takes releases by itself showed what main has beyond the release it runs as an orange
+  "−1 commit", and the table's head said "To update: 1 of 8" — though no Install brings such a commit, only the next
+  release. When the computer and the server both run the newest release made, such a row now says "to release" in
+  grey and stays out of the count, and so does the Settings line; opened, it still lists the commits and says they come
+  with the next release.
+
 ## 0.18.73 — 2026-12-07
 
 - **The search walks the projects' folders more gently.** Every ten minutes the indexer walked each project's folder

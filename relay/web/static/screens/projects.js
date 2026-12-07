@@ -145,11 +145,19 @@ const LAST_NEW = {
   set(k) { try { localStorage.setItem("pult.newPkey", k); } catch (e) {} },
 };
 
+// a project's folder under its title (the owner, 2026-12-07): a project made from the phone has a title in words and a
+// folder in Latin — "Garden notes" lives in garden_notes — and the folder is the name VS Code, the terminal and Claude
+// use. Said only when it differs from the title, so a project named after its folder keeps one line
+const folderOf = (x) => {
+  const f = (x.path || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "";
+  return f && f.toLowerCase() !== (x.name || "").toLowerCase() ? f : "";
+};
+
 function ProjectPick({ projects, cur, onPick, onClose, create }) {
   return html`<div class="backdrop" onClick=${onClose}></div><div class="card pick tall fixed">
     <div class="q-t pick-h">${t("new.pick.title")}<button class="x" aria-label=${t("close")} onClick=${onClose}>${ic("x", 18)}</button></div>
     ${create && html`<button class="opt add" onClick=${() => { onClose(); go("#/newproject"); }}>${t("np.create")}</button>`}
-    ${projects.map((x) => html`<button key=${x.pkey} class=${"opt" + (x.pkey === cur ? " on" : "")} onClick=${() => onPick(x.pkey)}>${x.name}${x.pinned ? html`<i class="opt-pin">${ic("pin", 14)}</i>` : ""}</button>`)}</div>`;
+    ${projects.map((x) => html`<button key=${x.pkey} class=${"opt" + (x.pkey === cur ? " on" : "")} onClick=${() => onPick(x.pkey)}>${x.name}${x.pinned ? html`<i class="opt-pin">${ic("pin", 14)}</i>` : ""}${folderOf(x) ? html`<span class="dim pdir">${folderOf(x)}</span>` : ""}</button>`)}</div>`;
 }
 
 // who does a task (stage M, step 7.2; Q143): the project's model — Claude, Codex, or another vendor's model inside Claude
@@ -219,7 +227,7 @@ function NewTask({ pkey }) {
   return html`<div class="form"><h2>${t("new.title")}</h2>
     <label class="lbl">${t("new.project")}</label>
     <button class=${"field" + (p ? "" : " empty")} onClick=${() => setSheet({ k: "project", list: d.projects.filter((x) => !x.hidden) })}>
-      <span>${p ? (cur ? cur.name : p) : t("new.pick")}</span><span class="dim">${ic("down", 18)}</span></button>
+      <span>${p ? (cur ? cur.name : p) : t("new.pick")}${cur && folderOf(cur) ? html`<i class="dim pdir">${folderOf(cur)}</i>` : ""}</span><span class="dim">${ic("down", 18)}</span></button>
     <label class="lbl">${t("new.what")}</label>
     <textarea ref=${plainField} rows="6" placeholder=${vend ? t("new.placeholder.who", { name: vend.name }) : t("new.placeholder")} value=${text} onKeyDown=${sendKey(() => { if (!busy && p && (text.trim() || a.files.length)) send(); }, setText)} onInput=${(e) => setText(e.target.value)} onPaste=${a.paste} onDragOver=${a.over} onDrop=${a.dropIn}/>
     <${Thumbs} a=${a}/>

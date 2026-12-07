@@ -128,6 +128,7 @@ const S = {
   "pt.cc.fresh": { en: "to check", ru: "проверить" },
   "pt.cc.nowrap": { en: "no wrapper", ru: "без обёртки" },
   "pt.gh.waiting": { en: "to release: {n}", ru: "к выпуску: {n}" },
+  "pt.wait": { en: "to release", ru: "к выпуску" },
   "pt.hooks.have": { en: "{n} of {all}", ru: "{n} из {all}" },
   "pt.lag": { en: "{b} is ahead by {n}, since {since}:", ru: "В {b} новее — {n}, с {since}:" },
   "pt.lag.short": { en: "{b} is ahead by {n}, since {since}", ru: "В {b} новее — {n}, с {since}" },

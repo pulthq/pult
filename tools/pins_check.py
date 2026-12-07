@@ -3,9 +3,9 @@ STAND_PINS=blog,shop STAND_HIDES=desk: Projects lists the pinned first, the newe
 folds the hidden at the bottom; a finger sliding a row to the left opens Pin, Hide and New task under it, a short slide
 springs back, a tap on the open row closes it and opens nothing; the pin from the row puts the project on top at once;
 Hide moves it into the fold, Show in the fold brings it back; New task opens the form with the project; the project's
-header has the same pin as a button; the new task's list has the pinned first with the mark and no hidden; on Home a
-task's row slides to Tags (the sheet opens) and a card of "Your move" to Got it. The stand's output shows what the
-computer's journal says of each.
+header has the same pin as a button; the new task's list has the pinned first with the mark and no hidden, a project's
+folder under its title when the two differ, and so has its field once picked; on Home a task's row slides to Tags (the
+sheet opens) and a card of "Your move" to Got it. The stand's output shows what the computer's journal says of each.
   STAND_TAGS=1 STAND_HOMES=1 STAND_PINS=blog,shop STAND_HIDES=desk STAND_LANG=ru STAND_PORT=18149 HOLD=300 ~/.local/share/pult/venv/bin/python tools/stand.py > /tmp/stand.out &
   ~/.local/share/pult/venv/bin/python tools/pins_check.py /tmp/stand.out [out_dir]
 Screenshots go to out_dir (a temporary folder by default). Exit 1 on a failed check."""
@@ -135,10 +135,18 @@ async def main():
         verdict("the new task's form", await pg.until("!!document.querySelector('.form .field')", 100))
         await pg.tap("document.querySelector('.form .field')")
         verdict("its list opens", await pg.until("document.querySelectorAll('.card.pick .opt').length > 2", 30))
-        opts = json.loads(await pg.js("JSON.stringify([...document.querySelectorAll('.card.pick .opt')].filter((o) => !o.classList.contains('add')).map((o) => [o.firstChild.textContent, !!o.querySelector('.opt-pin')]))"))
-        verdict("the pinned first in the list, the newest on top, with the mark; the hidden one is not there",
-                opts == [["Принтер", True], ["blog", True], ["acme-shop", False]], opts)
+        opts = json.loads(await pg.js("JSON.stringify([...document.querySelectorAll('.card.pick .opt')].filter((o) => !o.classList.contains('add')).map((o) => [o.firstChild.textContent, !!o.querySelector('.opt-pin'), (o.querySelector('.pdir') || {}).textContent || '']))"))
+        verdict("the pinned first in the list, the newest on top, with the mark; the hidden one is not there; the folder "
+                "under a title unlike it, nothing under a project named after its folder",
+                opts == [["Принтер", True, "printer"], ["blog", True, ""], ["acme-shop", False, ""]], opts)
         await pg.shot(os.path.join(OUT, "list.png"))
+        # a tap picks it: the form's field has the title and the folder under it
+        await pg.tap("[...document.querySelectorAll('.card.pick .opt')].find((o) => o.firstChild.textContent === 'Принтер')")
+        verdict("the picked project's field: its title and its folder under it",
+                await pg.until("!document.querySelector('.card.pick') && (document.querySelector('.form .field .pdir') || {}).textContent === 'printer'", 30)
+                and await pg.js("document.querySelector('.form .field span').firstChild.textContent") == "Принтер",
+                await pg.js("document.querySelector('.form .field').innerText"))
+        await pg.shot(os.path.join(OUT, "field.png"))
         # Home: a task's row slides to Tags, a card of "Your move" to Got it; a hidden project's block is off the board
         await pg.js("location.hash = '#/'")
         verdict("Home with a running task and a card of yours", await pg.until("!!document.querySelector('.item.run') && !!document.querySelector('.swr.card-sw')", 100))

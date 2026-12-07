@@ -799,6 +799,8 @@ b.one { display: block; min-width: 0; white-space: nowrap; overflow: hidden; tex
   color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .ph .pinb.on { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .opt .opt-pin { float: right; color: var(--muted); margin-top: 2px; }
+/* a project's folder under its title, in the new task's list and field — only when it differs from the title */
+.pdir { display: block; font-style: normal; font-size: var(--fs-sec); overflow-wrap: anywhere; }
 .cnts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .cnt.ok { color: var(--ok); gap: 3px; }
 .card.catch .ln b { font-weight: 600; }

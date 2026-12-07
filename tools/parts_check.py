@@ -337,6 +337,28 @@ async def main():
             finally:
                 _cdp.stop(proc)
                 proc.wait()
+            # the folder as installed, its server on that release, the newest made: the app's commit beyond it isn't
+            # released — grey "to release", outside "To update" and the menu's "behind" (the owner, 2026-12-07: "why so?")
+            proc, urls = stand("lag_wait", upd="ok")
+            try:
+                verdict("lag_wait: the table", await settings(urls))
+                head = await js("document.querySelector('.parts .upd-h')?.textContent || ''")
+                cls = await js(row("web") + "?.className || ''")
+                verdict("lag_wait: the app — grey, to release; the computer as in main; the head — all up to date",
+                        await chip("web") == "к выпуску" and "st-info" in cls and await chip("mac") == "как в main"
+                        and "Всё обновлено" in head and "Обновить" not in head, await chip("web"), cls, await chip("mac"), head)
+                text = await more("web") if await tap_row("web") else ""
+                verdict("lag_wait: inside — the commit and the next release", "folder under its title" in text
+                        and "следующим выпуском" in text, text[-170:])
+                await shot("lag-wait")
+                await js("location.hash = '#/settings'")
+                verdict("lag_wait: the menu's line — all up to date, no behind",
+                        await until("/всё обновлено/.test(document.querySelector('.set-row[data-set=parts]')?.textContent || '')", 100)
+                        and not await js("!!document.querySelector('.set-row[data-set=parts] .set-late')"),
+                        await js("document.querySelector('.set-row[data-set=parts]')?.textContent || null"))
+            finally:
+                _cdp.stop(proc)
+                proc.wait()
             proc, urls = stand("lag", lang="en", upd="ready")
             try:
                 verdict("en: the table", await settings(urls))

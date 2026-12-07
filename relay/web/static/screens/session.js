@@ -2,7 +2,7 @@
 // Moved from app.js as it was (review 2026-10-27, 6.4).
 import { api, apiOnce, conn, emit, on, pacer, useLive } from "../core/conn.js";
 import { drafts, go, openLayer, typed, useBackFor, useDraft, useOverlay } from "../core/nav.js";
-import { WaitLine } from "../ui/wait.js";
+import { WaitLine, useWaiting } from "../ui/wait.js";
 import { alertBox, confirmBox, haptic } from "../core/tg.js";
 import { Mic, useRecorder } from "../core/voice.js";
 import { locale, plural, q, t } from "../i18n.js";
@@ -403,6 +403,10 @@ const STOP_ASK = 3000;
 // rest of it comes in chunks as you go down (fwd — where the next one begins); at its end — the chat as always
 function Session({ sid, at, hq }) {
   const now = useNow(1000);
+  // the other tasks that wait for you: one request for both places the line is drawn in (ui/wait.js)
+  const wait = useWaiting(sid);
+  const [, putWait] = useState(0);
+  const onPut = () => putWait((x) => x + 1);
   const [s, setS] = useState({ items: [], before: null, end: null, info: null, err: null, fwd: null });
   const ref = useRef(s);
   ref.current = s;
@@ -677,9 +681,9 @@ function Session({ sid, at, hq }) {
       ${info.tagset && html`<button class="sess-tags" onClick=${() => (tagPick ? closeTagPick() : openTagPick())}>${(info.tags || []).length ? tagChips(info.tags) : html`<span class="dim">${t("tags.none")}</span>`}<span class="caret">${ic("down", 14)}</span></button>`}
       <div class="dim">${home(20)}${info.project !== info.title ? html`<span class="sep">›</span><a class="crumb" href=${"#/p/" + encodeURIComponent(info.pkey)}>${info.project}</a>` : ""} ${st}${cost ? html`<button class="chip cost" onClick=${explain}>≈ ${money(cost.usd)}</button>` : ""}</div>
       ${lv.state !== "work" && lv.bg && lv.bg.length > 0 && html`<button class="bg tap plain" onClick=${openBgs}>${bgLine(lv.bg)} ${ic("chev", 14)}</button>`}</div>
-    ${!away && !pin && html`<${WaitLine} sid=${sid}/>`}
+    <${WaitLine} w=${wait} onPut=${onPut}/>
     ${s.before != null && html`<button class="link center earlier" disabled=${early} onClick=${earlier}>${t(early ? "earlier.loading" : "earlier")}</button>`}
-    ${(away || pin) && html`<div class="sess-top"><${WaitLine} sid=${sid}/>
+    ${(away || pin) && html`<div class="sess-top"><${WaitLine} w=${wait} onPut=${onPut}/>
       ${away && html`<div class="where-bar">${home(22)}${avatar(info.project, 30)}<span class="wb-body">
         <a class="wb-p" href=${"#/p/" + encodeURIComponent(info.pkey)}>${info.project}</a>
         ${info.title !== info.project && html`<span class="wb-t">${tagChips(info.tags)}${info.title}</span>`}</span>${st}</div>`}
