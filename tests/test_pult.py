@@ -11090,7 +11090,7 @@ class IndexTest(unittest.TestCase):
             self.roots / "-me" / "11111111-2222-3333-4444-555555555555.jsonl")
         with mock.patch.dict(os.environ, {"HOME": str(me), "USERPROFILE": str(me)}):
             self.assertTrue(IX.above_home(str(me)) and IX.above_home(str(me) + os.sep) and IX.above_home(str(self.home)))
-            self.assertTrue(IX.above_home(os.path.abspath(os.sep)))
+            self.assertTrue(IX.above_home(me.anchor))                  # its drive's root (the runner's work is on D:, its temp on C:)
             self.assertFalse(IX.above_home(str(me / "work")) or IX.above_home(str(self.home / "mex")))
             self.what(projects=[{"pkey": "-me", "path": str(me)}, {"pkey": "-me-work", "path": str(me / "work")}])
             ix = IX.Indexer(self.home)
