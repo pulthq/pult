@@ -105,7 +105,7 @@ UPLOAD_MAX = 6 * 1024 * 1024    # bytes of one picture sent from the app (the ap
 UPLOADS_MAX = 3                 # pictures per message
 ALBUM_WAIT = 2.0                # s after an album's last file: Telegram sends its files as separate messages
 STT_DROP = 300                  # s: a replaced speech client closes this much later — a recording on its way finishes first
-VERSION = "0.18.74"
+VERSION = "0.18.75"
 LOG_FILE = Path(os.environ.get("PULT_LOG") or pult_os.LOG_DIR / "pult.log").expanduser()
 SETTINGS = Path("~/.claude/settings.json").expanduser()
 TAB_CONF = Path("~/.config/pult/tab.json").expanduser()          # tab wrapper: folders and verified versions
@@ -227,6 +227,15 @@ def command_of(text):
         return None, t
     head, _, rest = t.partition(" ")
     return head.split("@")[0].lower(), rest.strip()
+
+
+# what a Telegram message brings that Pult keeps as a file. A voice message is heard instead — the only one: an audio
+# file and a round video were heard too until 2026-12-09, and a recorder's MP3s of an engine went as "Left." and were lost
+TG_FILES = ("document", "photo", "video", "video_note", "audio")
+
+
+def tg_file(m):
+    return any(m.get(k) for k in TG_FILES)
 
 
 def _ts(s):
@@ -2491,10 +2500,10 @@ class Pult(Api, Parts):
         topic = self.store.topic_by_thread(thread) if thread else None
         log("← %s: %s" % (("topic " + topic["name"]) if topic else ("topic %s (not bound)" % thread) if thread
                           else "General", R.short(text, 80) or "[attachment]"))
-        spoken = m.get("voice") or m.get("audio") or m.get("video_note")
+        spoken = m.get("voice")             # an audio file and a round video are files (TG_FILES): kept, not heard
         heard = None
         if spoken and (not cmd or cmd == "/new"):
-            # a voice message (an audio file, a video note): its words go on exactly as typed text would
+            # a voice message: its words go on exactly as typed text would
             heard = await self.hear_message(spoken, mid, here)
             if heard is None:
                 return
@@ -2524,20 +2533,29 @@ class Pult(Api, Parts):
             await self.cmd_sessions(topic, here)
         elif cmd == "/stop":
             await self.cmd_stop(rep_id, here, topic, mid)
-        elif cmd == "/new" and not rest and not (m.get("photo") or m.get("document") or m.get("video") or spoken):
+        elif cmd == "/new" and not rest and not (tg_file(m) or spoken):
             # a bare /new — a tap in the command menu: the next text in this topic starts a new session
             if topic and topic["path"]:
                 self.new_next.add(here)
             await self.send(None, self.t("new.next" if topic and topic["path"] else "new.general"),
                             reply_to=mid, here=here)
-        elif rep_id and rep_id in self.req_by_msg:
+        elif rep_id and rep_id in self.req_by_msg and not (tg_file(m) and self.req_by_msg[rep_id][0].fut.done()):
+            # (a file in reply to a request already decided goes on like any file — the rest of an album in reply too)
             req, i = self.req_by_msg[rep_id]
             if req.fut.done():
                 await self.send(None, self.t("q.already"), reply_to=mid, here=here)
+                return
+            answer = text.strip()
+            if tg_file(m):
+                # a file in reply to Claude's question or request lands in the project like any file, its path in the
+                # answer: an audio file's words were the answer until 2026-12-09, a document or a photo made an empty one
+                answer = (answer + await self.take_files(m, topic, here)).strip()
+            if req.fut.done():                      # decided elsewhere while the file came: it goes on like any file
+                await self.route(topic, thread, here, answer, mid, rep_id, False)
             elif i is not None:
-                self.answer_question(req, i, [text.strip()])
+                self.answer_question(req, i, [answer])
             else:
-                self.act(req, "n", text=text.strip())
+                self.act(req, "n", text=answer)
         elif cmd and cmd != "/new":
             await self.send(None, self.t("cmd.unknown"), reply_to=mid, here=here)
         else:
@@ -2545,7 +2563,7 @@ class Pult(Api, Parts):
             if heard:
                 body = R.spoken_body(body)       # Claude is told the words were spoken: misheard words are to be expected
             fresh = cmd == "/new" or here in self.new_next
-            if m.get("photo") or m.get("document") or m.get("video"):
+            if tg_file(m):
                 gid = m.get("media_group_id")
                 album = self.album_start(gid, mid, topic, thread, here) if gid else None
                 marks = await self.take_files(m, topic, here)
@@ -2582,29 +2600,34 @@ class Pult(Api, Parts):
     # ----- files from the owner (stage F) -----
 
     async def take_files(self, m, topic, here):
-        """A file, a photo or a video from Telegram → the project's inbox/<date>/ under its own name (a photo:
-        "photo-<time>.jpg"); outside a project topic — Pult's own inbox. Returns the marks for Claude's text: the path,
-        or a line about a file Telegram won't hand over (over 20 MB) — the owner is told that in the topic as well."""
+        """A file, a photo, a video, a round video or an audio file from Telegram → the project's inbox/<date>/ under its
+        own name (a photo: "photo-<time>.jpg"); outside a project topic — Pult's own inbox. Returns the marks for Claude's
+        text: the path, or a line about a file Telegram won't hand over (over 20 MB) — the owner is told that in the
+        topic as well."""
         if m.get("document"):
             f = m["document"]
             name = F.safe_name(f.get("file_name"), "file")
-        elif m.get("video"):
-            # a video sent as a video, not as a file: it came as "[attachment]" and went nowhere (2026-12-07). A phone's
-            # screen recording has no name — "video-<time>.mp4", the extension by its type
-            f = m["video"]
-            ext = {"video/quicktime": ".mov", "video/webm": ".webm"}.get(f.get("mime_type"), ".mp4")
-            name = F.safe_name(f.get("file_name") or "video-%s%s" % (time.strftime("%H%M%S"), ext))
-        else:
+        elif m.get("photo"):
             f = m["photo"][-1]
             name = "photo-%s.jpg" % time.strftime("%H%M%S")
+        else:
+            # a video sent as a video, not as a file, went nowhere (2026-12-07); an audio file — a recorder's MP3 of an
+            # engine — and a round video were heard as words, the recording itself lost (2026-12-09). Without a name
+            # (a phone's screen recording, a round video) — "video-<time>.mp4", "audio-<time>.mp3", by its type
+            kind = next(k for k in ("video", "video_note", "audio") if m.get(k))
+            f = m[kind]
+            name = F.media_name(f, "audio" if kind == "audio" else "video")
         size = f.get("file_size") or 0
         if size > F.TG_GET_MAX:
             mb = round(size / 2 ** 20)
+            # in the log too: an "[attachment]" line with nothing after it read as a file gone without a word (2026-12-07)
+            log("file from Telegram too big: %s, %d MB — not downloaded, the owner is told" % (name, mb))
             await self.send(None, self.t("files.big", name=R.esc(name), mb=mb), reply_to=m["message_id"], here=here)
             return "\n\n[A file from Telegram did not come: %s, %d MB — Telegram hands bots files up to 20 MB]" % (name, mb)
         try:
             _, blob = await self.tg.download(f["file_id"])
         except TgError as e:
+            log("file from Telegram failed to download: %s — %s" % (name, e))
             return "\n\n[An attachment from Telegram failed to download: %s — %s]" % (name, e)
         project = topic["path"] if topic and topic["path"] and os.path.isdir(topic["path"]) else None
         folder = F.drop_dir(project) if project else str(HOME / "inbox" / time.strftime("%Y-%m"))

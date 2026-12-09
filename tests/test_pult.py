@@ -2761,13 +2761,50 @@ class DaemonTest(unittest.IsolatedAsyncioTestCase):
             text, paths = R.attachments(route.call_args.args[3])
             self.assertEqual((text, [os.path.basename(x) for x in paths]), ("Собери в одну", ["a.pptx", "b.docx", "c.xlsx"]))
             self.assertEqual(route.call_args.args[4], 41)                             # the message with the caption
+            # an audio file — a recorder's MP3 — is a file like any other, never heard: only a voice message is.
+            # Recordings of an engine went as "Left." and were lost (2026-12-07, 2026-12-09)
+            class Stt:
+                calls = 0
+
+                async def transcribe(self, *a, **kw):
+                    Stt.calls += 1
+                    return "Слева."
+            self.p.stt = Stt()
+            route.reset_mock()
+            aud = lambda **kw: {"audio": dict({"file_id": "CQAC", "file_size": 10, "duration": 16, "mime_type": "audio/mpeg"}, **kw)}
+            await self.p.on_message(dict(base, message_id=44, caption="Звук двигателя", **aud(file_name="Standard recording 2.mp3")))
+            self.assertEqual(R.attachments(route.call_args.args[3]),
+                             ("Звук двигателя", [os.path.join(day, "Standard recording 2.mp3")]))
+            # three at once without words — an album: they wait for the next message together; one has no name
+            route.reset_mock()
+            n = len(self.fake.of("setMessageReaction"))
+            for i, kw in enumerate([dict(file_name="Standard recording 3.mp3"), dict(file_name="Standard recording 4.mp3"),
+                                    dict(mime_type="audio/mp4")]):
+                await self.p.on_message(dict(base, message_id=45 + i, media_group_id="g2", **aud(**kw)))
+            await until(lambda: len(self.fake.of("setMessageReaction")) == n + 1)
+            # a round video is a video: kept, not heard
+            await self.p.on_message(dict(base, message_id=48, video_note={"file_id": "DQAC", "length": 384, "duration": 9,
+                                                                          "file_size": 10}))
+            await until(lambda: len(self.fake.of("setMessageReaction")) == n + 2)
+            route.assert_not_called()
+            await self.p.on_message(dict(base, message_id=49, text="Слева, справа, сверху"))
+            names = [os.path.basename(x) for x in R.attachments(route.call_args.args[3])[1]]
+            self.assertEqual(names[:2], ["Standard recording 3.mp3", "Standard recording 4.mp3"])
+            self.assertRegex(names[2], r"^audio-\d{6}( \(\d\))?\.m4a$")
+            self.assertRegex(names[3], r"^video-\d{6}( \(\d\))?\.mp4$")
+            self.assertEqual(len(names), 4)
+            self.assertEqual(Stt.calls, 0)
+            self.assertFalse([t for t in self.texts() if t.startswith("🎤")])
             # too big for a bot: nothing downloaded, the owner is told, Claude is told what didn't come
             route.reset_mock()
             n = len(self.fake.of("getFile"))
-            await self.p.on_message(dict(base, message_id=50, caption="Глянь", **doc("huge.zip", 25 * 1024 * 1024)))
+            with mock.patch.object(pultd, "log", wraps=pultd.log) as lg:
+                await self.p.on_message(dict(base, message_id=50, caption="Глянь", **doc("huge.zip", 25 * 1024 * 1024)))
             self.assertEqual(len(self.fake.of("getFile")), n)
             self.assertIn("huge.zip — 25 МБ", self.texts()[-1])
             self.assertIn("did not come: huge.zip, 25 MB", route.call_args.args[3])
+            # the log says so as well: every "[attachment]" line has one after it (2026-12-07)
+            self.assertIn("file from Telegram too big: huge.zip, 25 MB", " ".join(" ".join(map(str, c.args)) for c in lg.call_args_list))
         # in General, outside any project: Pult's own inbox, as before
         with mock.patch.object(self.p, "route", mock.AsyncMock()) as route:
             await self.p.on_message({"from": {"id": OWNER}, "chat": {"id": CHAT}, "message_id": 60, "caption": "x", **doc("g.pdf")})
@@ -9321,6 +9358,44 @@ class DaemonTest(unittest.IsolatedAsyncioTestCase):
         d = json.loads((await proc.stdout.read()).decode())["hookSpecificOutput"]["decision"]
         self.assertEqual(d["behavior"], "deny")
         self.assertIn("сначала бэкап", d["message"])
+
+    async def test_file_answers_question(self):
+        # a file in reply to Claude's question lands in the project and its path is the answer: an audio file's words
+        # were the answer until 2026-12-09, a document's — an empty one. One in reply to a question already answered
+        # goes on like any file (the rest of an album sent in reply), not "already answered" with the file dropped
+        proj = TMP / ("proj-" + self._testMethodName)
+        (proj / ".git").mkdir(parents=True)
+        self.store.set_topic(PKEY, str(proj), "proj", 77)
+        qs = [{"question": "Пришлёшь запись?", "header": "Запись", "multiSelect": False,
+               "options": [{"label": "Да"}, {"label": "Нет"}]}]
+        proc = await run_hook(ev("PermissionRequest", tool_name="AskUserQuestion", tool_input={"questions": qs}), wait=False)
+        await until(lambda: self.p.req_by_msg)
+        base = {"from": {"id": OWNER}, "chat": {"id": CHAT}, "message_thread_id": 77, "is_topic_message": True,
+                "reply_to_message": {"message_id": next(iter(self.p.req_by_msg))}}
+        aud = {"audio": {"file_id": "CQAC", "file_name": "Standard recording 5.mp3", "mime_type": "audio/mpeg", "file_size": 10}}
+        await self.p.on_message(dict(base, message_id=5, **aud))
+        d = json.loads((await asyncio.wait_for(proc.stdout.read(), 10)).decode())["hookSpecificOutput"]["decision"]
+        p = os.path.join(F.drop_dir(str(proj)), "Standard recording 5.mp3")
+        self.assertEqual(d["updatedInput"]["answers"], {"Пришлёшь запись?": "[Attachment from Telegram: %s]" % p})
+        self.assertEqual(Path(p).read_bytes(), self.fake.file_bytes)
+        with mock.patch.object(self.p, "route", mock.AsyncMock()) as route:
+            await self.p.on_message(dict(base, message_id=6, caption="и эту", **aud))
+        self.assertEqual(R.attachments(route.call_args.args[3]), ("и эту", [p[:-4] + " (2).mp3"]))
+        self.assertNotIn(I.T("q.already", "ru"), self.texts())
+        # answered in the app while the file was on its way: the answer stays as given, the file goes on like any file
+        proc = await run_hook(ev("PermissionRequest", tool_name="AskUserQuestion", tool_input={"questions": qs}), wait=False)
+        await until(lambda: self.p.req_by_msg)
+        qid, (req, _) = next(iter(self.p.req_by_msg.items()))
+        take = self.p.take_files
+
+        async def meanwhile(*a):
+            self.p.answer_question(req, 0, ["Да"])
+            return await take(*a)
+        with mock.patch.object(self.p, "take_files", meanwhile), mock.patch.object(self.p, "route", mock.AsyncMock()) as route:
+            await self.p.on_message(dict(base, message_id=7, reply_to_message={"message_id": qid}, **aud))
+        d = json.loads((await asyncio.wait_for(proc.stdout.read(), 10)).decode())["hookSpecificOutput"]["decision"]
+        self.assertEqual(d["updatedInput"]["answers"], {"Пришлёшь запись?": "Да"})
+        self.assertEqual(R.attachments(route.call_args.args[3]), ("", [p[:-4] + " (3).mp3"]))
 
     async def test_question(self):
         qs = [{"question": "Какой цвет?", "header": "Цвет", "multiSelect": False,
