@@ -58,6 +58,21 @@ def safe_name(name, fallback="file"):
     return n
 
 
+# a video's or an audio file's extension by its type, when it came without a name
+MEDIA_EXT = {"video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": ".webm", "audio/mpeg": ".mp3", "audio/mp3": ".mp3",
+             "audio/mp4": ".m4a", "audio/m4a": ".m4a", "audio/x-m4a": ".m4a", "audio/aac": ".aac", "audio/ogg": ".ogg",
+             "audio/opus": ".opus", "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/wave": ".wav", "audio/flac": ".flac",
+             "audio/x-flac": ".flac", "audio/amr": ".amr", "audio/webm": ".webm", "audio/3gpp": ".3gp"}
+
+
+def media_name(f, kind):
+    """The name a video, a round video or an audio file from Telegram is kept under: its own, or "video-<time>.mp4",
+    "audio-<time>.mp3" with the extension by its type — a phone's screen recording and a round video come without one,
+    some recordings too."""
+    ext = MEDIA_EXT.get(str(f.get("mime_type") or "").lower(), ".mp3" if kind == "audio" else ".mp4")
+    return safe_name(f.get("file_name"), "%s-%s%s" % (kind, time.strftime("%H%M%S"), ext))
+
+
 def unique(folder, name):
     """folder/name, or folder/"name (2).ext", "name (3).ext"… when it is taken."""
     stem, ext = os.path.splitext(name)

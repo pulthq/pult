@@ -4,6 +4,19 @@ Versions 0.x come before the first public release. Newest first.
 
 ## Unreleased
 
+## 0.18.75 — 2026-12-09
+
+- **An audio file sent to a project's topic is kept.** Pult heard audio files and round videos from Telegram as
+  voice messages: a recording from the phone's recorder went to Claude as the few words said in it, and the
+  recording itself was not kept; one without words came back as "nothing heard". Now only a voice message becomes
+  words. An audio file or a round video lands in the project's `inbox/<date>/` like any file — under its own name, or
+  `audio-<time>.mp3` and `video-<time>.mp4` when it has none — and goes on with its caption or waits for your next
+  message. A file sent in reply to Claude's question is kept the same way, and its path is the answer; before, a
+  document or a photo there made an empty answer.
+- **The log names a file from Telegram that didn't come.** A file over 20 MB, which Telegram doesn't hand bots, or a
+  download that failed was said in the topic and to Claude, not in the log: there an "[attachment]" line had nothing
+  after it, and the file looked gone without a word.
+
 ## 0.18.74 — 2026-12-07
 
 - **A project's folder under its title when you pick one.** A project made from the phone has a title in words and a
