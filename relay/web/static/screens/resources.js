@@ -203,6 +203,10 @@ function Spend() {
         <div class="item-h"><b>${t("sp.short." + other.key)}</b><b class="pct">${pct(other.used)}</b></div>
         <div class="meter"><i class=${other.state === "over" ? "bad" : "spend"} style=${"width:" + Math.min(100, other.used) + "%"}></i></div>
         <div class="dim">${t("usage.reset", { when: spWhen(other.t1) })}${other.hit ? " · " + t("sp.runs.out", { when: spWhen(other.hit) }) : other.proj != null ? " · " + t("sp.other.at", { proj: "~" + pct(other.proj) }) : ""}</div></button>`}
+      ${(d.idle || []).map((k) => html`<div class="lim" key=${"idle-" + k}>
+        <div class="item-h"><b>${t("sp.short." + k)}</b><b class="pct">${pct(0)}</b></div>
+        <div class="meter"><i class="spend" style="width:0%"></i></div>
+        <div class="dim">${t("sp.idle")}</div></div>`)}
       ${(d.others || []).map((x) => { const sh = share(x.name); return html`<div class="lim" key=${x.name}>
         <div class="item-h"><b>${x.name}</b><b class=${"pct " + level(x.percent)}>${pct(x.percent)}</b></div>
         <div class="meter"><i class=${level(x.percent) || "spend"} style=${"width:" + Math.min(100, x.percent) + "%"}></i></div>
