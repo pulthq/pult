@@ -1174,6 +1174,7 @@ const S = {
   "sp.chip.under": { en: "▼ under", ru: "▼ недобор" },
   "sp.chip.over": { en: "▲ over", ru: "▲ перебор" },
   "sp.out": { en: "The limit is used up — it resets in {left}.", ru: "Лимит исчерпан — сброс через {left}." },
+  "sp.idle": { en: "Free — the window starts with the next message.", ru: "Свободно — окно начнётся с первого сообщения." },
   "sp.none": { en: "Not enough data for a forecast yet.", ru: "Для прогноза пока мало данных." },
   "sp.over.v": { en: "It resets in {left}, but the limit runs out at {hit} — {gap} before the reset.",
     ru: "Сброс через {left}, а лимит кончится {hit} — за {gap} до сброса." },

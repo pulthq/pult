@@ -270,6 +270,17 @@ def anchors(t0, t1, now, used, log, kind):
     return out
 
 
+def restart(log, key, t0, t1, now):
+    """When a window began anew before its reset: the last reading of the same limit inside it that named another reset
+    still ahead — the plan changed (2026-12-10: Max → Pro zeroed the week on its fourth day, and the week kept its
+    start). The spend before it was the other window's. → that reading's time, or t0."""
+    start = t0
+    for ts, k, pc, resets in log:
+        if WINDOWS.get(k, ("",))[0] == key and t0 < ts < now and resets and resets > ts and abs(resets - t1) >= 600:
+            start = max(start, ts)
+    return start
+
+
 def curve(slots, t0, now, used, log, kind, t1, factor):
     """Every slot of the window up to now → (time, its weight, its percent, of it — from elsewhere): the growth
     between two readings spread in proportion to weight; with no weight here, evenly — as "elsewhere"."""
@@ -314,13 +325,18 @@ def session_hours(slots, since, until):
 
 def view(slots, usage, log, now, pace, known):
     pace = pace if pace in PACES else PACE_LOW
-    ks = dict(known.get("k") or {})
+    plan = usage.get("plan")
+    # a per-token rate is the plan's: another plan's limits are other sizes (Max → Pro, 2026-12-10)
+    ks = dict(known.get("k") or {}) if not plan or known.get("plan") in (None, plan) else {}
     lims = {}
     for lim in usage.get("limits") or []:
         w = WINDOWS.get(lim["kind"])
         # a reading from before its reset says nothing about the new window: wait for the next reading
         if w and lim.get("resets_at") and lim["resets_at"] > now and w[0] not in lims:
             lims[w[0]] = (lim, w)
+    # a window that has reset and not begun anew (0 %, no reset time — 2026-12-04) starts with the next message: said, not
+    # left out without a word (the owner, 2026-12-10: "why is only the week shown?")
+    idle = sorted({WINDOWS[x["kind"]][0] for x in usage.get("limits") or [] if x["kind"] in WINDOWS} - set(lims))
     week = lims.get("week")
     t0w = week[0]["resets_at"] - week[1][1] if week else now - 7 * 86400
     factor = fit_factor(slots, usage, t0w, week[0]["resets_at"], now) if week else dict(FACTOR)
@@ -332,7 +348,10 @@ def view(slots, usage, log, now, pace, known):
     for key, (lim, (_, span, step)) in lims.items():
         t1 = lim["resets_at"]
         t0, used = t1 - span, float(lim["percent"] or 0)
-        rows = curve(slots, t0, min(now, t1), used, log, lim["kind"], t1, factor)
+        start = restart(log, key, t0, t1, now)
+        if start > t0:
+            ks.pop(key, None)                 # the rate kept from before the restart is the other window's
+        rows = curve(slots, start, min(now, t1), used, log, lim["kind"], t1, factor)
         w_all = sum(r[1] for r in rows)
         ext = sum(r[3] for r in rows)
         k = (used - ext) / w_all if w_all > 0 and used >= MIN_K else None
@@ -342,11 +361,11 @@ def view(slots, usage, log, now, pace, known):
         recent = RECENT[key]
         # spend from elsewhere is averaged over no less than the span the local pace uses: right after a reset 2 % in
         # half an hour read as 4 %/h over the week — "runs out" on Home until a turn here (review 2026-10-27, М4)
-        elapsed = max(float(recent), min(now, t1) - t0)
+        elapsed = max(float(recent), min(now, t1) - start)
         w_recent = sum(s.weight(factor) for i, s in slots.items() if now - recent <= i * SLOT < now)
         rate = (w_recent * k / (recent / 3600) + ext / (elapsed / 3600)) if k is not None else None   # % per hour
         left = max(0.0, t1 - now) / 3600
-        res = {"key": key, "kind": lim["kind"], "name": lim["name"], "used": used, "t0": t0, "t1": t1, "now": now,
+        res = {"key": key, "kind": lim["kind"], "name": lim["name"], "used": used, "t0": t0, "t1": t1, "now": now, "start": start,
                "step": step, "pace": pace, "state": "none", "proj": None, "hit": None, "spare": None, "rate": rate,
                "per_sh": per_sh_w * k if per_sh_w and k else None, "sh_left": None, "par": None, "ext": round(ext, 2)}
         if used >= 100:
@@ -395,6 +414,6 @@ def view(slots, usage, log, now, pace, known):
     # which limit the Home strip shows: the one that runs out first, else the fuller one
     hits = [r for r in out.values() if r["hit"]]
     top = min(hits, key=lambda r: r["hit"]) if hits else max(out.values(), key=lambda r: r["used"], default=None)
-    return {"limits": [out[k] for k in ("week", "h5") if k in out], "top": top["key"] if top else None,
-            "known": {"k": ks, "fable": factor.get("fable")}, "factor": factor, "per_sh_w": per_sh_w,
+    return {"limits": [out[k] for k in ("week", "h5") if k in out], "top": top["key"] if top else None, "idle": idle,
+            "known": {"k": ks, "fable": factor.get("fable"), "plan": plan or known.get("plan")}, "factor": factor, "per_sh_w": per_sh_w,
             "fable_x": same_work(slots, factor, t0w, now)}

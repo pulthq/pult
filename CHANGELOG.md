@@ -4,6 +4,17 @@ Versions 0.x come before the first public release. Newest first.
 
 ## Unreleased
 
+## 0.18.76 — 2026-12-10
+
+- **Resources after a plan change.** Moving to another plan mid-week zeroes the weekly limit but keeps the week's
+  start and reset. Pult spread the new plan's first percents over the whole week's work on the old plan, so the
+  forecast and the session-hours left came out several times too generous. Now a limit that began anew before its
+  reset is counted from that moment, and a rate learned on another plan is dropped: the forecast says "not known yet"
+  until the new plan's own readings give it.
+- **A free 5-hour window is said, not left out.** After its reset the 5-hour window begins only with the next message,
+  and until then Resources showed the week alone. Now the window stays in the list at 0 %: "free — the window starts
+  with the next message".
+
 ## 0.18.75 — 2026-12-09
 
 - **An audio file sent to a project's topic is kept.** Pult heard audio files and round videos from Telegram as

@@ -540,6 +540,11 @@ class SpendTest(unittest.TestCase):
         self.assertEqual(S.view(slots, self.lims(now, 60, h5=99, h5_left=7200), [], now, 90, {})["top"], "h5")
         stale = S.view(slots, self.lims(now, 60, h5=30, h5_left=-60), [], now, 90, {})   # the window reset after the reading
         self.assertEqual([x["key"] for x in stale["limits"]], ["week"])
+        self.assertEqual(stale["idle"], ["h5"])                  # said, not left out without a word
+        u = self.lims(now, 60)
+        u["limits"].append({"kind": "session", "name": "x", "percent": 0, "resets_at": None})   # reset, not begun anew
+        self.assertEqual(S.view(slots, u, [], now, 90, {})["idle"], ["h5"])
+        self.assertEqual(S.view(slots, self.lims(now, 60, h5=30), [], now, 90, {})["idle"], [])
         # 2 % is too rough for its own rate: the one kept from before
         v = S.view(slots, self.lims(now, 60, h5=2), [], now, 90, {"k": {"h5": 0.5}})
         self.assertEqual((round(v["limits"][1]["rate"], 2), v["known"]["k"]["h5"]), (6.0, 0.5))
@@ -552,6 +557,27 @@ class SpendTest(unittest.TestCase):
         self.assertEqual(fresh("weekly_all", 7 * 86400, 1800, 2), "under")
         self.assertEqual(fresh("session", 5 * 3600, 300, 2), "under")
         self.assertEqual(fresh("session", 5 * 3600, 300, 40), "over")
+
+    def test_plan_change(self):
+        # Max → Pro on the week's fourth day (2026-12-10): the week starts at 0 % with a new reset, its start kept; the
+        # spend before is the old plan's — no curve through it, no rate from it, until the new plan's own reading
+        t0 = S.SLOT * 4_000_000
+        now = t0 + 6 * 86400
+        slots = slots_of([1] * (6 * 288), t0)
+        switch = now - 3600
+        log = [(switch - 7200, "weekly_all", 85, now + 7200), (switch + 600, "weekly_all", 1, now + 86400)]
+        u = dict(self.lims(now, 2), plan="pro")
+        known = {"k": {"week": 0.001, "h5": 0.5}, "plan": "max"}
+        v = S.view(slots, u, log, now, 90, known)
+        w = v["limits"][0]
+        self.assertEqual((w["start"], w["state"], w["rate"]), (switch - 7200, "none", None))
+        self.assertEqual(round(sum(b[0] for b in w["bars"][-4:]), 2), 2.0)     # all 2 % in the last hours
+        self.assertEqual(v["known"], {"k": {}, "fable": S.FACTOR["fable"], "plan": "pro"})
+        w = S.view(slots, dict(self.lims(now, 6), plan="pro"), log, now, 90, v["known"])["limits"][0]
+        self.assertEqual((round(w["rate"], 2), round(w["proj"])), (2.0, 54))       # 6 % in 3 h of work: 2 %/h, a day left
+        # the same plan, no restart: the kept rate stays
+        self.assertEqual(S.view(slots, dict(self.lims(now, 2), plan="pro"), [], now, 90, {"k": {"week": 0.001}, "plan": "pro"}
+                                )["known"]["k"], {"week": 0.001})
 
     def test_fable_factor(self):
         t0 = S.SLOT * 4_000_000
